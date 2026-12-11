@@ -2,6 +2,12 @@ import { TestBed } from '@angular/core/testing';
 import { ENABLED_NETWORKS, NetworkStore } from '../network/network-store';
 import { NETWORKS } from '../network/networks';
 import { LOCAL_STORE, memoryStore } from '../platform/storage';
+import {
+  KIND_COLLECTION,
+  KIND_TOKEN,
+  SOURCE_IMPORTED,
+  SOURCE_LAUNCHED,
+} from '../launchpad/records';
 import { API_FETCH, ApiError, IndexerApi, retryWait } from './indexer-api';
 
 const BASE = 'https://api.rustcoremassa.com/api/v1';
@@ -294,6 +300,148 @@ describe('IndexerApi', () => {
       sales: 2,
       volume: 1_500_000_000_000n,
       lastPrice: null,
+    });
+  });
+
+  describe('registry', () => {
+    const raw = {
+      kind: 'collection',
+      id: 2,
+      address: COLLECTION,
+      source: 'launched',
+      creator: OWNER,
+      createdAt: '2026-10-24T09:12:00Z',
+      templateVersion: 2,
+      codeHash: 'cf86ab00ff',
+      name: 'Core\u200b Keepers',
+      symbol: 'CKEEP',
+      decimals: 0,
+      mutable: false,
+      category: 3,
+      categoryName: 'Membership',
+      verified: true,
+      royaltyBps: 500,
+      royaltyReceiver: OWNER,
+      info: {
+        description: 'Members\u202e only',
+        logoUrl: 'ipfs://logo',
+        bannerUrl: 'ipfs://banner',
+        website: 'https://rustcore.massa.network',
+        twitter: '',
+        telegram: '',
+        discord: '',
+      },
+    };
+
+    it('reads projects as the chain gives them, filtered by kind and creator', async () => {
+      const { api, asked } = setup(() => json({ items: [raw], nextCursor: null }));
+      const [project] = await api.projects(KIND_COLLECTION, OWNER);
+      expect(project).toEqual({
+        kind: KIND_COLLECTION,
+        id: 2n,
+        address: COLLECTION,
+        source: SOURCE_LAUNCHED,
+        creator: OWNER,
+        createdAt: Date.UTC(2026, 9, 24, 9, 12),
+        templateVersion: 2,
+        codeHash: new Uint8Array([0xcf, 0x86, 0xab, 0x00, 0xff]),
+        name: 'Core Keepers',
+        symbol: 'CKEEP',
+        decimals: 0,
+        mutable: false,
+        category: 3,
+        verified: true,
+        hidden: false,
+        royaltyBps: 500,
+        royaltyReceiver: OWNER,
+        info: {
+          description: 'Members only',
+          logoUrl: 'ipfs://logo',
+          bannerUrl: 'ipfs://banner',
+          website: 'https://rustcore.massa.network',
+          twitter: '',
+          telegram: '',
+          discord: '',
+        },
+      });
+      expect(asked[0].href).toBe(`${BASE}/projects?kind=collection&creator=${OWNER}&limit=200`);
+    });
+
+    it('lists tokens without a creator filter, imports marked', async () => {
+      const token = { ...raw, kind: 'token', source: 'imported', decimals: 9 };
+      const { api, asked } = setup(() => json({ items: [token], nextCursor: null }));
+      const [project] = await api.projects(KIND_TOKEN);
+      expect(project).toMatchObject({ kind: KIND_TOKEN, source: SOURCE_IMPORTED, decimals: 9 });
+      expect(asked[0].href).toBe(`${BASE}/projects?kind=token&limit=200`);
+    });
+
+    it('reads one project, null when the API doesn’t serve it', async () => {
+      const found = setup(() => json(raw));
+      expect((await found.api.project(COLLECTION))?.id).toBe(2n);
+      expect(found.asked[0].href).toBe(`${BASE}/projects/${COLLECTION}`);
+      TestBed.resetTestingModule();
+      const missing = setup(() => json({ status: 404, detail: 'No token' }, { status: 404 }));
+      expect(await missing.api.project(COLLECTION)).toBeNull();
+    });
+  });
+
+  it('reads a seller’s listings with what the API knows of them', async () => {
+    const { api, asked } = setup(() =>
+      json({
+        items: [
+          {
+            id: 12,
+            collectionId: 3,
+            collection: COLLECTION,
+            tokenId: '7',
+            seller: OWNER,
+            price: '2500000000',
+            createdAt: '2026-11-02T16:04:30.470Z',
+            expiresAt: null,
+            feeBps: 70,
+            royaltyBps: 500,
+            royaltyReceiver: OWNER,
+            sellerHolds: false,
+            expired: true,
+          },
+        ],
+        nextCursor: null,
+      }),
+    );
+    const [item] = await api.sellerListings(OWNER);
+    expect(item.sellerHolds).toBe(false);
+    expect(item.expired).toBe(true);
+    expect(item.listing).toMatchObject({ id: 12n, tokenId: 7n, price: 2_500_000_000n });
+    expect(asked[0].href).toBe(`${BASE}/listings?seller=${OWNER}&limit=200`);
+  });
+
+  describe('fallback', () => {
+    const chainError = new TypeError('chain down');
+    beforeEach(() => vi.spyOn(console, 'warn').mockImplementation(() => undefined));
+
+    it('gives what the API read and when it synced', async () => {
+      const { api } = setup(() => json(status()));
+      expect(await api.fallback('x', chainError, async () => 42)).toEqual({
+        value: 42,
+        syncedAt: new Date('2026-11-02T16:04:30.470726Z'),
+      });
+    });
+
+    it('throws the chain’s error when the API isn’t ready, without reading it', async () => {
+      const { api } = setup(() => json(status({ stale: true })));
+      const read = vi.fn(async () => 42);
+      await expect(api.fallback('x', chainError, read)).rejects.toBe(chainError);
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('throws the chain’s error when the API read fails, and asks its status again next time', async () => {
+      const { api, http } = setup(() => json(status()));
+      const read = async () => {
+        throw new ApiError(500, 'boom');
+      };
+      await expect(api.fallback('x', chainError, read)).rejects.toBe(chainError);
+      await api.ready();
+      expect(http).toHaveBeenCalledTimes(2); // the status was forgotten
     });
   });
 

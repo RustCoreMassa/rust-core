@@ -11,6 +11,13 @@ Launchpad contract version it works with.
 
 ### Changed
 
+- Reads: the chain first everywhere, and the RustCore API only when a chain read fails — for
+  the lists of tokens and collections, a project's page, a collection's NFTs, listing prices
+  and sales figures, and on My dashboard your launches and listings. A list that came from the
+  API says so, with its sync time and "Read from the chain"; on /admin it warns that hidden
+  projects are missing from it. Slow reads stay API first, the chain as their fallback: large
+  collections, /marketplace, an NFT's older sales and My NFTs. Checks before a transaction
+  (import, presale creation) stay on the chain only.
 - Roadmap: "Token payments on the marketplace" is dropped (the marketplace stays in MAS), and so is
   "Presale liquidity on Dusa, added and locked by the Launchpad" (each token's owner adds liquidity
   from the token page).
@@ -19,6 +26,8 @@ Launchpad contract version it works with.
 
 ### Fixed
 
+- My NFTs could scan an incomplete list of collections when another page was still loading
+  it: it now waits for the whole list.
 - Presales of tokens with few decimals: the contract gives each wallet whole token units for
   everything it put in, and the MAS above the last whole unit buy nothing (they go to the
   presale's owner if it succeeds). The contribution form now says how much of the amount buys

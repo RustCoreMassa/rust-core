@@ -1,11 +1,9 @@
 import { Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { NetworkStore } from '../network/network-store';
 import { toUserMessage } from '../utils/user-error';
-import { LaunchpadReader, PAGE_SIZE } from './launchpad-reader';
+import { ItemsSource } from './collection-items';
 import { Project, ProjectKind } from './records';
-
-/** Safety cap for the in-browser list: beyond it, an indexer. */
-export const MAX_LOADED = 2_000;
+import { Registry } from './registry';
 
 export interface ProjectList {
   readonly projects: readonly Project[];
@@ -13,20 +11,33 @@ export interface ProjectList {
   readonly loaded: boolean;
   readonly loading: boolean;
   readonly error: string | null;
+  /**
+   * Where the list came from: the chain, or the RustCore API when the chain didn't answer (then
+   * hidden projects are missing). null while loading.
+   */
+  readonly source: ItemsSource | null;
 }
 
-const EMPTY: ProjectList = { projects: [], loaded: false, loading: false, error: null };
+const EMPTY: ProjectList = {
+  projects: [],
+  loaded: false,
+  loading: false,
+  error: null,
+  source: null,
+};
 
 /**
  * Every project of a kind on the selected network, read page by page (newest first) and kept
- * in memory; filters and search run in the browser over this list. Pages load one at a time,
- * because the public RPC rejects bursts. Changing network starts over.
+ * in memory; filters and search run in the browser over this list. Read from the chain, or
+ * from the RustCore API when the chain fails (Registry.all). Changing network starts over.
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectStore {
-  private readonly reader = inject(LaunchpadReader);
+  private readonly registry = inject(Registry);
   private readonly networks = inject(NetworkStore);
   private readonly lists = [signal<ProjectList>(EMPTY), signal<ProjectList>(EMPTY)];
+  /** The load running for each kind, so a second caller can wait for the same list. */
+  private readonly running: (Promise<void> | null)[] = [null, null];
   private generation = 0;
 
   constructor() {
@@ -43,25 +54,33 @@ export class ProjectStore {
     return this.lists[kind].asReadonly();
   }
 
-  /** Loads the list if it isn't loaded or loading (pass `force` to reload). */
-  async load(kind: ProjectKind, force = false): Promise<void> {
+  /**
+   * Loads the list if it isn't loaded (pass `force` to reload). While a load is running, waits
+   * for it instead of starting another, so the list is whole when this returns. Errors end up
+   * in the list's `error`, never thrown.
+   */
+  load(kind: ProjectKind, force = false): Promise<void> {
     const list = this.lists[kind];
-    if (list().loading || (list().loaded && !force)) return;
+    if (list().loading) return this.running[kind] ?? Promise.resolve();
+    if (list().loaded && !force) return Promise.resolve();
+    const run = this.fetch(kind).finally(() => {
+      if (this.running[kind] === run) this.running[kind] = null;
+    });
+    this.running[kind] = run;
+    return run;
+  }
+
+  private async fetch(kind: ProjectKind): Promise<void> {
+    const list = this.lists[kind];
     const generation = this.generation;
-    list.update((l) => ({ ...l, loading: true, error: null }));
+    list.update((l) => ({ ...l, loading: true, error: null, source: null }));
     try {
-      const projects: Project[] = [];
-      let total = Infinity;
-      // Pages are counted in ids, not records: ids removed by the admin (v1.2.0+) leave gaps,
-      // so a page can hold fewer records than its size.
-      for (let offset = 0; offset < Math.min(total, MAX_LOADED); offset += PAGE_SIZE) {
-        const page = await this.reader.projects(kind, offset, PAGE_SIZE);
+      const { projects, source } = await this.registry.all(kind, (sofar) => {
         if (generation !== this.generation) return;
-        total = page.total;
-        projects.push(...page.projects);
-        list.set({ projects: [...projects], loaded: true, loading: true, error: null });
-      }
-      list.set({ projects, loaded: true, loading: false, error: null });
+        list.set({ projects: sofar, loaded: true, loading: true, error: null, source: null });
+      });
+      if (generation !== this.generation) return;
+      list.set({ projects, loaded: true, loading: false, error: null, source });
     } catch (err) {
       if (generation !== this.generation) return;
       list.update((l) => ({ ...l, loaded: true, loading: false, error: toUserMessage(err) }));

@@ -388,6 +388,15 @@
         @if (projectsLoading()) {
           <span class="hint">Loading the projects…</span>
         }
+        @if (fromApi()) {
+          <div class="notice" role="status">
+            The chain didn't answer, so these lists come from the RustCore API, which leaves hidden
+            projects out.
+            <button class="btn btn-ghost btn-sm" type="button" (click)="reloadProjects()">
+              Read from the chain
+            </button>
+          </div>
+        }
         @if (!query() && !results().total) {
           <p class="muted">Nothing verified or hidden yet. Search to find a project.</p>
         } @else if (query() && !results().total) {

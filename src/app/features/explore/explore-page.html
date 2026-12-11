@@ -109,6 +109,20 @@
       </div>
     }
 
+    @if (list().source; as from) {
+      @if (from.kind === 'api') {
+        <p class="source-note muted">
+          The chain didn't answer, so this list comes from the
+          <a routerLink="/api">RustCore API</a>
+          @if (from.syncedAt) {
+            (synced {{ from.syncedAt | date: 'HH:mm' }})
+          }
+          — new launches and edits show up within about two minutes.
+          <button type="button" class="link-button" (click)="retry()">Read from the chain</button>
+        </p>
+      }
+    }
+
     @if (!list().loaded) {
       <div class="grid">
         @for (row of [1, 2, 3, 4, 5, 6]; track row) {

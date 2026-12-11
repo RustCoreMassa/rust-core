@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -59,7 +60,7 @@ const PAGES = {
  */
 @Component({
   selector: 'app-explore-page',
-  imports: [RouterLink, ProjectLogo, ProjectBadges],
+  imports: [DatePipe, RouterLink, ProjectLogo, ProjectBadges],
   templateUrl: './explore-page.html',
   styleUrl: './explore-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

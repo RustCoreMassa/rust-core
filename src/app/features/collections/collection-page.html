@@ -171,7 +171,7 @@
         @if (source(); as from) {
           @if (from.kind === 'api') {
             <p class="source-note muted">
-              A large collection: holders and prices come from the
+              Holders and prices come from the
               <a routerLink="/api">RustCore API</a>
               @if (from.syncedAt) {
                 (synced {{ from.syncedAt | date: 'HH:mm' }})

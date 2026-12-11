@@ -16,6 +16,7 @@ import { CollectionItems, ItemsSource } from '../../core/launchpad/collection-it
 import { CollectionReader, CollectionState, NftItem } from '../../core/launchpad/collection-reader';
 import { HolderDiscountStore } from '../../core/launchpad/holder-discount';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import { publicMintCoins } from '../../core/launchpad/mint-cost';
 import { publicMintSafety } from '../../core/launchpad/templates';
 import { KEEP_ONLY_ORIGINAL, OriginalCode } from '../../core/launchpad/original-code';
@@ -66,6 +67,7 @@ import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
 })
 export class CollectionPage {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly registry = inject(Registry);
   private readonly collections = inject(CollectionReader);
   private readonly collectionItems = inject(CollectionItems);
   private readonly tokens = inject(TokenReader);
@@ -240,7 +242,7 @@ export class CollectionPage {
   protected async refresh(): Promise<void> {
     const address = this.address();
     const run = ++this.run;
-    const project = await this.launchpad.projectByAddress(address);
+    const project = await this.registry.byAddress(address);
     const state = await this.collections.state(address);
     if (run !== this.run) return;
     if (project) this.onSaved(project);
@@ -301,7 +303,7 @@ export class CollectionPage {
     const reads = Promise.all([this.collections.state(address), this.tokens.codeHash(address)]);
     reads.catch(() => undefined);
     try {
-      const project = await this.launchpad.projectByAddress(address);
+      const project = await this.registry.byAddress(address);
       if (run !== this.run) return;
       const isCollection = project?.kind === KIND_COLLECTION;
       this.project.set(isCollection ? project : null);
@@ -352,7 +354,7 @@ export class CollectionPage {
   private async loadMarket(project: Project, source: ItemsSource, run: number): Promise<void> {
     try {
       const [market, prices] = await Promise.all([
-        this.launchpad.stats(project.id),
+        this.collectionItems.stats(project),
         this.collectionItems.prices(project, source),
       ]);
       if (run !== this.run) return;

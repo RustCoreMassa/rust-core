@@ -1,7 +1,17 @@
 import { Injectable, InjectionToken, inject } from '@angular/core';
-import { Listing, Sale } from '../launchpad/records';
+import {
+  KIND_COLLECTION,
+  KIND_TOKEN,
+  Listing,
+  Project,
+  ProjectKind,
+  SOURCE_IMPORTED,
+  SOURCE_LAUNCHED,
+  Sale,
+} from '../launchpad/records';
 import { NetworkStore } from '../network/network-store';
 import { NETWORKS, NetworkId } from '../network/networks';
+import { stripHidden } from '../utils/hidden-chars';
 
 /** The HTTP client of the RustCore API. Replaced in tests. */
 export const API_FETCH = new InjectionToken<typeof fetch>('API_FETCH', {
@@ -45,6 +55,14 @@ export interface IndexedNft {
   readonly owner: string;
   readonly listingId: bigint | null;
   readonly price: bigint | null;
+}
+
+/** A listing of one seller with what the API knows of it (the approval isn't indexed). */
+export interface IndexedListing {
+  readonly listing: Listing;
+  /** The seller still holds the NFT, per the indexed holders. */
+  readonly sellerHolds: boolean;
+  readonly expired: boolean;
 }
 
 /** An error answer of the API (RFC 9457 problem details). */
@@ -96,6 +114,37 @@ interface RawListing {
   feeBps: number;
   royaltyBps: number | null;
   royaltyReceiver: string;
+  sellerHolds: boolean;
+  expired: boolean;
+}
+
+interface RawProject {
+  kind: 'token' | 'collection';
+  id: number;
+  address: string;
+  source: 'launched' | 'imported';
+  creator: string;
+  createdAt: string;
+  templateVersion: number;
+  /** sha256, hex. */
+  codeHash: string;
+  name: string;
+  symbol: string;
+  decimals: number;
+  mutable: boolean;
+  category: number;
+  verified: boolean;
+  royaltyBps: number;
+  royaltyReceiver: string;
+  info: {
+    description: string;
+    logoUrl: string;
+    bannerUrl: string;
+    website: string;
+    twitter: string;
+    telegram: string;
+    discord: string;
+  };
 }
 
 interface RawSale {
@@ -152,6 +201,63 @@ export class IndexerApi {
   /** Forgets the cached status, e.g. after a request failed. */
   forget(network: NetworkId = this.networks.network()): void {
     this.statuses.delete(network);
+  }
+
+  /**
+   * For a chain read that failed with `chainError`: the same data through `read`, when the API is
+   * up for this network. Rethrows `chainError` when it isn't, or when `read` fails too.
+   */
+  async fallback<T>(
+    what: string,
+    chainError: unknown,
+    read: () => Promise<T>,
+  ): Promise<{ value: T; syncedAt: Date | null }> {
+    const status = await this.ready();
+    if (!status) throw chainError;
+    try {
+      const value = await read();
+      console.warn(`[chain] ${what} unread, taken from the RustCore API:`, chainError);
+      return { value, syncedAt: status.syncedAt };
+    } catch (apiError) {
+      this.forget();
+      console.warn(`[api] ${what} unread too:`, apiError);
+      throw chainError;
+    }
+  }
+
+  /**
+   * Every token or collection of the registry, newest first, hidden ones left out; only those
+   * `creator` launched or imported when given. `onPage` gets the list so far after each page.
+   */
+  async projects(
+    kind: ProjectKind,
+    creator?: string,
+    onPage?: (projects: readonly Project[]) => void,
+  ): Promise<Project[]> {
+    const query = { kind: kind === KIND_TOKEN ? 'token' : 'collection', creator };
+    const raw = await this.pages<RawProject>('/projects', query, (so_far) =>
+      onPage?.(so_far.map(project)),
+    );
+    return raw.map(project);
+  }
+
+  /** One project by its contract address; null when the API doesn't serve it (hidden, unknown). */
+  async project(address: string): Promise<Project | null> {
+    try {
+      return project(await this.get<RawProject>(`/projects/${address}`));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** The seller's listings, newest first, with what the API knows of each. */
+  async sellerListings(seller: string): Promise<IndexedListing[]> {
+    return (await this.pages<RawListing>('/listings', { seller })).map((raw) => ({
+      listing: listing(raw),
+      sellerHolds: raw.sellerHolds,
+      expired: raw.expired,
+    }));
   }
 
   /** null when the collection isn't indexed (unknown, hidden, removed or launched just now). */
@@ -288,6 +394,39 @@ export class IndexerApi {
       return (await response.json()) as T;
     }
   }
+}
+
+/**
+ * A registry record as the chain gives it (names cleaned the same way). The API serves no hidden
+ * project, so `hidden` is always false.
+ */
+function project(raw: RawProject): Project {
+  return {
+    kind: raw.kind === 'token' ? KIND_TOKEN : KIND_COLLECTION,
+    id: BigInt(raw.id),
+    address: raw.address,
+    source: raw.source === 'imported' ? SOURCE_IMPORTED : SOURCE_LAUNCHED,
+    creator: raw.creator,
+    createdAt: Date.parse(raw.createdAt),
+    templateVersion: raw.templateVersion,
+    codeHash: fromHex(raw.codeHash),
+    name: stripHidden(raw.name),
+    symbol: stripHidden(raw.symbol),
+    decimals: raw.decimals,
+    mutable: raw.mutable,
+    category: raw.category,
+    verified: raw.verified,
+    hidden: false,
+    royaltyBps: raw.royaltyBps,
+    royaltyReceiver: raw.royaltyReceiver,
+    info: { ...raw.info, description: stripHidden(raw.info.description) },
+  };
+}
+
+function fromHex(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length >> 1);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
 }
 
 function nft(raw: RawNft): IndexedNft {

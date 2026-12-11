@@ -38,7 +38,9 @@ four principles:
   contracts it launched. There is no RustCore server to go down, censor or leak data. Large
   collections (500 NFTs and more) and the marketplace are read faster through the read-only
   [RustCore API](#public-api), a cache of the chain — and from the chain again whenever it is
-  down or behind.
+  down or behind. The other way round, when the chain doesn't answer, the app takes the
+  registry, a collection's NFTs and figures and your own launches and listings from the API,
+  and says so.
 - **Everything is verifiable.** Launches use versioned templates whose code is published here
   and whose hash is recorded on-chain. You can download the original code of any launch and
   rebuild it byte for byte. Imported or modified contracts are marked as such.
@@ -155,7 +157,7 @@ the Launchpad's development.
 | The DeWeb gateway you open RustCore from | Delivers the app itself. Some gateways add their own "hosted on chain" label to the page; the app's security policy blocks its script, so it stays hidden. |
 | `mainnet.massa.net` / `buildnet.massa.net` | Massa's public nodes: every read (Dusa's pools included), and the transactions you sign. |
 | Your wallet | Only after you click **Connect wallet**: the RustCore Wallet / Bearby / MetaMask extensions inside your browser, and Massa Station's local server (`station.massa`, `localhost:8080`). Nothing connects on its own. |
-| `api.rustcoremassa.com` | The read-only RustCore API (mainnet): `/status`, the holders and listing prices of collections of 500 NFTs and more, the marketplace's listings, an NFT's older sales, and the NFTs your address holds (My NFTs). Public chain data only, no cookies; like any web server, it sees your IP address. The app falls back to the chain if it doesn't answer. |
+| `api.rustcoremassa.com` | The read-only RustCore API (mainnet): `/status`, the holders and listing prices of collections of 500 NFTs and more, the marketplace's listings, an NFT's older sales, and the NFTs your address holds (My NFTs); and, only when the chain doesn't answer, the lists of tokens and collections, a project's record, a collection's NFTs, prices and sales figures, and your launches and listings. Public chain data only, no cookies; like any web server, it sees your IP address. The app falls back to the chain if it doesn't answer. |
 | `ipfs.io` | Public IPFS gateway for `ipfs://` images and NFT metadata. |
 | The `https://` addresses project owners chose | Their logos, banners, NFT metadata and images. Requested without a referrer or cookies. |
 

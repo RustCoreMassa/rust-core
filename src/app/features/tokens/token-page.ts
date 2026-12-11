@@ -12,6 +12,7 @@ import {
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import { KEEP_ONLY_ORIGINAL, OriginalCode } from '../../core/launchpad/original-code';
 import { ProjectStore } from '../../core/launchpad/project-store';
 import {
@@ -63,6 +64,7 @@ import { explorerAddressUrl } from '../../core/network/explorer';
 })
 export class TokenPage {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly registry = inject(Registry);
   private readonly tokens = inject(TokenReader);
   private readonly store = inject(ProjectStore);
   private readonly originalCode = inject(OriginalCode);
@@ -210,7 +212,7 @@ export class TokenPage {
     this.symbolClash.set(null);
     this.error.set(null);
     try {
-      const project = await this.launchpad.projectByAddress(address);
+      const project = await this.registry.byAddress(address);
       if (run !== this.loadRun) return;
       this.project.set(project && project.kind === KIND_TOKEN ? project : null);
       if (!project || project.kind !== KIND_TOKEN) {

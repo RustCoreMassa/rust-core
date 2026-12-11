@@ -11,10 +11,11 @@ import {
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Args } from '@massalabs/massa-web3';
-import { IndexerApi } from '../../core/indexer/indexer-api';
+import { IndexedListing, IndexerApi } from '../../core/indexer/indexer-api';
 import { ItemsSource } from '../../core/launchpad/collection-items';
 import { CollectionReader } from '../../core/launchpad/collection-reader';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import { listingCanRevive } from '../../core/launchpad/listing-state';
 import { ProjectStore } from '../../core/launchpad/project-store';
 import {
@@ -86,6 +87,7 @@ interface MyNfts {
 export class DashboardPage {
   protected readonly wallet = inject(WalletStore);
   protected readonly launchpad = inject(LaunchpadReader);
+  private readonly registry = inject(Registry);
   protected readonly network = inject(NetworkStore);
   private readonly tokens = inject(TokenReader);
   private readonly collections = inject(CollectionReader);
@@ -209,11 +211,8 @@ export class DashboardPage {
 
   private async loadMine(address: string, kind: ProjectKind, run: number): Promise<void> {
     try {
-      const ids = await this.launchpad.createdBy(address, kind);
-      const list: MyProject[] = [];
-      for (const id of [...ids].reverse()) {
-        list.push({ project: await this.launchpad.project(kind, id), stillOwner: null });
-      }
+      const projects = await this.registry.createdBy(address, kind);
+      const list: MyProject[] = projects.map((project) => ({ project, stillOwner: null }));
       if (run !== this.run) return;
       this.setList(kind, list);
       // Who owns each contract now (ownership may have moved on since the launch).
@@ -293,23 +292,57 @@ export class DashboardPage {
     }
   }
 
-  /** The wallet's listings, newest first, each with what keeps it from being bought now. */
+  /**
+   * The wallet's listings, newest first, each with what keeps it from being bought now: from the
+   * chain, else from the RustCore API (which doesn't know about approvals).
+   */
   private async loadListings(address: string, run: number): Promise<void> {
     try {
-      const ids = await this.launchpad.listingsBySeller(address);
-      const list: MyListing[] = [];
-      for (const id of ids) {
-        const listing = await this.launchpad.listing(id);
-        const [project, problem] = await Promise.all([
-          this.launchpad.project(KIND_COLLECTION, listing.collectionId).catch(() => null),
-          this.launchpad.buyProblem(id, ''),
-        ]);
-        list.push({ listing, project, problem });
+      let list: MyListing[];
+      try {
+        list = await this.chainListings(address);
+      } catch (err) {
+        const read = () => this.api.sellerListings(address);
+        list = await this.apiListings((await this.api.fallback('listings', err, read)).value);
       }
       if (run === this.run) this.listings.set(list);
     } catch (err) {
       if (run === this.run) this.error.set(toUserMessage(err));
     }
+  }
+
+  private async chainListings(address: string): Promise<MyListing[]> {
+    const ids = await this.launchpad.listingsBySeller(address);
+    const list: MyListing[] = [];
+    for (const id of ids) {
+      const listing = await this.launchpad.listing(id);
+      const [project, problem] = await Promise.all([
+        this.launchpad.project(KIND_COLLECTION, listing.collectionId).catch(() => null),
+        this.launchpad.buyProblem(id, ''),
+      ]);
+      list.push({ listing, project, problem });
+    }
+    return list;
+  }
+
+  /** The API's listings, with the contract's wording for what it knows keeps one from a sale. */
+  private async apiListings(indexed: readonly IndexedListing[]): Promise<MyListing[]> {
+    const projects = new Map<string, Promise<Project | null>>();
+    const list: MyListing[] = [];
+    for (const { listing, sellerHolds, expired } of indexed) {
+      if (!projects.has(listing.collection))
+        projects.set(
+          listing.collection,
+          this.api.project(listing.collection).catch(() => null),
+        );
+      const problem = expired
+        ? 'This listing has expired'
+        : sellerHolds
+          ? ''
+          : 'The seller no longer owns this NFT';
+      list.push({ listing, project: await projects.get(listing.collection)!, problem });
+    }
+    return list;
   }
 
   /** Presales the wallet created, and those where it has a contribution to claim or refund. */
@@ -323,7 +356,7 @@ export class DashboardPage {
         const contribution = contributed.has(presale.id)
           ? await this.launchpad.contribution(presale.id, address)
           : 0n;
-        const token = await this.launchpad.projectByAddress(presale.token).catch(() => null);
+        const token = await this.registry.byAddress(presale.token).catch(() => null);
         list.push({ presale, token, contribution });
       }
       if (run === this.run) this.presales.set(list);

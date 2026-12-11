@@ -11,6 +11,7 @@ import { RouterLink } from '@angular/router';
 import { CollectionReader, MintInfo } from '../../core/launchpad/collection-reader';
 import { HolderDiscountStore } from '../../core/launchpad/holder-discount';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import { feeSavings, mintProgress } from '../../core/launchpad/membership';
 import { KIND_COLLECTION, LaunchpadConfig, Project } from '../../core/launchpad/records';
 import { NetworkStore } from '../../core/network/network-store';
@@ -33,6 +34,7 @@ const REFRESH_MS = 30_000;
 })
 export class MembershipSection {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly registry = inject(Registry);
   private readonly collections = inject(CollectionReader);
   private readonly networks = inject(NetworkStore);
   protected readonly discount = inject(HolderDiscountStore);
@@ -115,7 +117,7 @@ export class MembershipSection {
     this.rejected.set(false);
     if (!address || !this.launchpad.address()) return;
     const current = () => run === this.run;
-    const record = this.launchpad.projectByAddress(address).then(
+    const record = this.registry.byAddress(address).then(
       (project) => {
         if (!current()) return;
         if (!project || project.kind !== KIND_COLLECTION || project.hidden) this.rejected.set(true);

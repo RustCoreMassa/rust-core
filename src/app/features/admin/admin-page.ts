@@ -179,6 +179,10 @@ export class AdminPage {
   protected readonly projectsLoading = computed(
     () => !this.tokens().loaded || !this.collections().loaded,
   );
+  /** A list came from the RustCore API (the chain failed): hidden projects are missing from it. */
+  protected readonly fromApi = computed(
+    () => this.tokens().source?.kind === 'api' || this.collections().source?.kind === 'api',
+  );
   protected readonly results = computed(() => {
     const q = this.query().trim().toLowerCase();
     const all = [...this.tokens().projects, ...this.collections().projects];
@@ -346,6 +350,11 @@ export class AdminPage {
     ).then((ok) => {
       if (ok) this.withdrawAmount.set('');
     });
+  }
+
+  protected reloadProjects(): void {
+    void this.store.load(KIND_TOKEN, true);
+    void this.store.load(KIND_COLLECTION, true);
   }
 
   protected async setFlag(project: Project, flag: 'verified' | 'hidden'): Promise<void> {

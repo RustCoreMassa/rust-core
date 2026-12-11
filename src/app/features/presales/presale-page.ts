@@ -13,6 +13,7 @@ import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Args, ArrayTypes } from '@massalabs/massa-web3';
 import { LaunchpadReader, WHITELIST_BATCH } from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import {
   CANCEL_COINS,
   CLAIM_COINS,
@@ -91,6 +92,7 @@ type Busy =
 })
 export class PresalePage {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly registry = inject(Registry);
   private readonly tokens = inject(TokenReader);
   private readonly transactions = inject(Transactions);
   protected readonly network = inject(NetworkStore);
@@ -427,7 +429,7 @@ export class PresalePage {
     }
     try {
       const presale = await this.launchpad.presale(BigInt(id));
-      const token = await this.launchpad.projectByAddress(presale.token).catch(() => null);
+      const token = await this.registry.byAddress(presale.token).catch(() => null);
       const bare = token
         ? null
         : {
