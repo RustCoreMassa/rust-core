@@ -24,6 +24,7 @@ import {
 } from '../../core/launchpad/presale-cost';
 import {
   PHASE_LABELS,
+  UNUSED_NOTICE,
   bpsPercent,
   claimable,
   contributionError,
@@ -37,6 +38,8 @@ import {
   presalePhase,
   reachesSoftCap,
   timeLeft,
+  unitsBought,
+  wholeUnitsAmount,
 } from '../../core/launchpad/presale-state';
 import { PRESALE_OPEN, Presale, Project, tokensFor } from '../../core/launchpad/records';
 import { TokenReader } from '../../core/launchpad/token-reader';
@@ -153,7 +156,11 @@ export class PresalePage {
     const amount = this.amountNano();
     if (!p || this.amount() === '') return null;
     if (amount === null) return 'Enter an amount in MAS.';
-    return contributionError(p, this.mine(), amount, this.now(), this.listed() ?? true);
+    const error = contributionError(p, this.mine(), amount, this.now(), this.listed() ?? true);
+    if (error) return error;
+    if (!unitsBought(p.rate, this.mine(), amount))
+      return `Too little to buy any ${this.symbol() || 'token'}.`;
+    return null;
   });
   /** Before the public phase of a whitelist presale. */
   protected readonly whitelistPhase = computed(() => {
@@ -197,11 +204,28 @@ export class PresalePage {
     const p = this.presale();
     return p ? maxContribution(p, this.mine()) : 0n;
   });
-  /** Tokens the typed amount buys. */
+  /** Tokens the typed amount adds to the wallet's (the contract rounds the wallet's total). */
   protected readonly preview = computed(() => {
     const p = this.presale();
     const amount = this.amountNano();
-    return p && amount ? formatUnits(tokensFor(amount, p.rate), this.decimals()) : '';
+    return p && amount
+      ? formatUnits(unitsBought(p.rate, this.mine(), amount), this.decimals())
+      : '';
+  });
+  /**
+   * MAS of the typed amount that buy no token unit, when worth a notice, and the amount without
+   * them when the presale's rules accept it (null otherwise).
+   */
+  protected readonly rounding = computed(() => {
+    const p = this.presale();
+    const amount = this.amountNano();
+    if (!p || !amount || this.amountError()) return null;
+    const whole = wholeUnitsAmount(p.rate, this.mine(), amount);
+    const unused = amount - whole;
+    if (unused < UNUSED_NOTICE) return null;
+    const accepted =
+      contributionError(p, this.mine(), whole, this.now(), this.listed() ?? true) === null;
+    return { unused, whole: accepted ? whole : null };
   });
   protected readonly myTokens = computed(() => {
     const p = this.presale();
@@ -289,6 +313,11 @@ export class PresalePage {
 
   protected useMax(): void {
     this.amount.set(formatUnits(this.maxNow(), 9).replace(/,/g, ''));
+  }
+
+  /** Types the least amount that buys the same tokens (see `rounding`). */
+  protected useWhole(amount: bigint): void {
+    this.amount.set(formatUnits(amount, 9).replace(/,/g, ''));
   }
 
   protected connect(): void {

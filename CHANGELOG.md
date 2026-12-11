@@ -17,6 +17,23 @@ Launchpad contract version it works with.
 - README: the launch and import fees have no cap in the contract; they follow the price of MAS
   and every change is announced publicly first.
 
+### Fixed
+
+- Presales of tokens with few decimals: the contract gives each wallet whole token units for
+  everything it put in, and the MAS above the last whole unit buy nothing (they go to the
+  presale's owner if it succeeds). The contribution form now says how much of the amount buys
+  nothing, from 0.01 MAS, and offers the smallest amount that buys the same tokens; an amount
+  too small to buy any token is refused. "You get" counts what the wallet already put in, as
+  the contract does (finding #10 of the 2026-11-05 audit).
+
+### Security
+
+- Angular 22.2.7 (CLI and build 22.2.8), and patched dependencies from `npm audit fix`: no
+  high-severity advisory is left (there were 6, all in build and test tools, and in
+  `follow-redirects`, which the app's bundle doesn't use; finding #12 of the 2026-11-05 audit),
+  nor the moderate one in `css-what` (a build tool). The 11 moderate ones left come from `uuid`
+  through the wallet library's MetaMask dependencies.
+
 ## [1.10.2] — 2026-11-27
 
 Works with the Launchpad contract **v1.8.0** and the Fair Launch contract **v1.0.0**, both live on

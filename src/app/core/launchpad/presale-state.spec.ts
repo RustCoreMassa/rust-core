@@ -23,6 +23,8 @@ import {
   progressPercent,
   reachesSoftCap,
   timeLeft,
+  unitsBought,
+  wholeUnitsAmount,
 } from './presale-state';
 
 const MAS = 1_000_000_000n;
@@ -182,5 +184,45 @@ describe('presale vesting', () => {
       vestingSummary({ ...vesting, vestFirstBps: 0, vestCycleMs: DAY, vestCycleBps: 1_250 }),
     ).toBe('12.5% every day');
     expect(vestingSummary(base)).toBe('All at the end');
+  });
+});
+
+describe('whole token units (audit #10)', () => {
+  // A token with 0 decimals at 1 token per MAS: a unit costs 1 MAS.
+  const ONE_PER_MAS = 1n;
+
+  it('counts the units an amount adds to what the wallet put in', () => {
+    expect(unitsBought(ONE_PER_MAS, 0n, (19n * MAS) / 10n)).toBe(1n);
+    // 0.9 MAS left over from a first contribution: 0.1 MAS more buys a second token.
+    expect(unitsBought(ONE_PER_MAS, (19n * MAS) / 10n, MAS / 10n)).toBe(1n);
+    expect(unitsBought(ONE_PER_MAS, 0n, MAS / 2n)).toBe(0n);
+  });
+
+  it('gives the least amount that buys the same units', () => {
+    expect(wholeUnitsAmount(ONE_PER_MAS, 0n, (19n * MAS) / 10n)).toBe(MAS);
+    expect(wholeUnitsAmount(ONE_PER_MAS, 0n, 2n * MAS)).toBe(2n * MAS);
+    expect(wholeUnitsAmount(ONE_PER_MAS, (19n * MAS) / 10n, (25n * MAS) / 10n)).toBe(
+      (21n * MAS) / 10n,
+    );
+    expect(wholeUnitsAmount(ONE_PER_MAS, 0n, MAS / 2n)).toBe(0n);
+    // 9 decimals at 1 000 tokens per MAS: nothing to round.
+    expect(wholeUnitsAmount(1_000n * MAS, 0n, 1_234_567_891n)).toBe(1_234_567_891n);
+  });
+
+  it('never buys less than the amount it replaces, nor needs a nanoMAS less', () => {
+    for (const rate of [1n, 3n, 7n, 100n, 999_999_999n, 1_000_000_001n, 3n * MAS])
+      for (const contributed of [0n, 1n, 333_333_333n, MAS + 7n])
+        for (const amount of [1n, 2n, 999_999_999n, MAS, (19n * MAS) / 10n, 5n * MAS + 3n]) {
+          const whole = wholeUnitsAmount(rate, contributed, amount);
+          const units = unitsBought(rate, contributed, amount);
+          const label = `${rate} ${contributed} ${amount}`;
+          expect(whole <= amount, label).toBe(true);
+          if (units === 0n) {
+            expect(whole, label).toBe(0n);
+            continue;
+          }
+          expect(unitsBought(rate, contributed, whole), label).toBe(units);
+          expect(unitsBought(rate, contributed, whole - 1n), label).toBeLessThan(units);
+        }
   });
 });

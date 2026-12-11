@@ -211,6 +211,17 @@
                     <span class="hint"
                       >You get {{ preview() }} {{ symbol() }} if the presale succeeds.</span
                     >
+                    @if (rounding(); as r) {
+                      <span class="hint rounding">
+                        {{ r.unused | mas }} of it buys no {{ symbol() }}: only whole units are
+                        sold, and the rest goes to the presale's owner if it succeeds.
+                        @if (r.whole; as whole) {
+                          <button type="button" class="link-button" (click)="useWhole(whole)">
+                            Contribute {{ whole | mas }} instead
+                          </button>
+                        }
+                      </span>
+                    }
                   }
                 </label>
                 <button
