@@ -11,6 +11,7 @@ import {
 } from './bytes';
 import {
   Column,
+  ColumnDef,
   ColumnType,
   FORMAT_VERSION,
   Index,
@@ -193,6 +194,12 @@ export function decodeRow(schema: Schema, data: Uint8Array): RowData {
   if (r.u8() !== FORMAT_VERSION) throw new Error('Unsupported row version');
   const row: RowData = {};
   for (const c of schema.columns) {
+    if (r.done()) {
+      // Written before this column was added: its default, else null.
+      if (!c.defaultBytes && !c.nullable) throw new Error('Truncated row');
+      row[c.name] = c.defaultBytes ? decodeValue(c, c.defaultBytes) : null;
+      continue;
+    }
     if (c.nullable && r.u8() === 0) {
       row[c.name] = null;
       continue;
@@ -230,4 +237,20 @@ export function compareValues(a: Value, b: Value): number {
   const x = Number(a);
   const y = Number(b);
   return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** A column with a default value given as a plain value, e.g. `withDefault({ name: 'level', type: 'u32' }, 1)`. */
+export function withDefault<T extends ColumnDef>(def: T, value: Value): T & { defaultBytes: Uint8Array } {
+  const col: Column = { name: def.name, type: def.type, nullable: def.nullable ?? false, position: 0, defaultBytes: null };
+  return { ...def, defaultBytes: encodeValue(col, value) };
+}
+
+/** The row-encoded primary key value of a row key (the inverse of keyPart). */
+export function pkPayloadOfRowKey(schema: Schema, key: Uint8Array): Uint8Array {
+  const part = key.slice(rowPrefix(schema.name).length);
+  const type = schema.primaryKey.type;
+  if (type === 'string' || type === 'address') return part.slice(0, part.length - 1);
+  const be = part.slice();
+  if (type === 'i32' || type === 'i64') be[0] ^= 0x80;
+  return be.reverse();
 }

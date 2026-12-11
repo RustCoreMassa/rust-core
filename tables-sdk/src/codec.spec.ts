@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import { compareBytes, startsWith, toHex } from './bytes';
-import { decodeRow, encodeRow, indexKey, indexPart, keyPart, rowKey, rowKeyOfIndexKey, encodeValue } from './codec';
+import { decodeRow, encodeRow, indexKey, indexPart, keyPart, rowKey, rowKeyOfIndexKey, encodeValue, withDefault } from './codec';
 import { Schema } from './schema';
 import { tablesArgs } from './writer';
 
 // Same vectors as smart-contract/assembly/__tests__/tables.spec.ts: the SDK and the contract
 // library must agree byte for byte.
 const SCHEMA_HEX =
-  '01050269640500056f776e65720a000570726963650800067374617475730900046e6f7465090100020f62795f7374617475735f7072696365000203020d62795f70726963655f64657363010102';
+  '010000050269640500056f776e65720a000570726963650800067374617475730900046e6f7465090100020f62795f7374617475735f7072696365000203020d62795f70726963655f64657363010102';
 const ROW_HEX =
   '010700000000000000330000004155313242715a45513673427968524c79457566305962516d634632507344646b4e4e4731616b424a753958636a5a413165388813000000000000000000000000000000000000000000000000000000000000040000006f70656e00';
 const IDX_STATUS_PRICE_HEX =
@@ -42,6 +42,31 @@ describe('format shared with the contract library', () => {
     const back = Schema.deserialize('orders', orders.serialize());
     expect(toHex(back.serialize())).toBe(SCHEMA_HEX);
     expect(back.indexes[1].desc).toBe(true);
+  });
+
+  test('schema after changes: revision, a default, a building index', () => {
+    const changed = new Schema({
+      name: 't',
+      columns: [{ name: 'id', type: 'u64' }, withDefault({ name: 'level', type: 'u32' }, 1)],
+      primaryKey: 'id',
+      indexes: [{ name: 'by_level', columns: ['level'], building: true }],
+      revision: 3,
+    });
+    expect(toHex(changed.serialize())).toBe('010300020269640500056c6576656c0402040000000100000000010862795f6c6576656c020101');
+    const back = Schema.deserialize('t', changed.serialize());
+    expect(back.revision).toBe(3);
+    expect(back.indexes[0].building).toBe(true);
+    expect(toHex(back.column('level').defaultBytes!)).toBe('01000000');
+  });
+
+  test('a row written before a column was added reads its default', () => {
+    const v1 = new Schema({ name: 't', columns: [{ name: 'id', type: 'u64' }], primaryKey: 'id' });
+    const v2 = new Schema({
+      name: 't',
+      columns: [{ name: 'id', type: 'u64' }, withDefault({ name: 'level', type: 'u32' }, 1), { name: 'memo', type: 'string', nullable: true }],
+      primaryKey: 'id',
+    });
+    expect(decodeRow(v2, encodeRow(v1, { id: 5n }))).toEqual({ id: 5n, level: 1, memo: null });
   });
 
   test('row', () => {

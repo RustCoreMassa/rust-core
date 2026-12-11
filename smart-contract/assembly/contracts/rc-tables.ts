@@ -12,8 +12,19 @@
 //   createTable(name: string, schema: bytes)
 //   insert / update / upsert(table: string, row: bytes)      row in the Tables row format
 //   remove(table: string, pk: bytes)                         pk value in row encoding
+//   insertMany / updateMany / upsertMany(table: string, rows: list)   batches, up to 500 rows
+//   removeMany(table: string, pks: list)
 //   addWriter / removeWriter(table: string, writer: string)
 //   transferTable(table: string, newOwner: string)
+// Changing a table (owner only):
+//   addColumn(table: string, column: bytes)                 column in the schema's column format
+//   addIndex(table: string, index: string, columns: string, desc: bool)   columns comma-separated
+//   dropIndex(table: string, index: string)
+// Migrations (owner or writers; the SDK's migration tool sends them in batches):
+//   buildIndex(table: string, index: string, pks: list)    list = u32 count, then bytes each
+//   finishIndex(table: string, index: string)
+//   purgeIndex(table: string, index: string, keys: list)
+//   rewriteRows(table: string, pks: list)
 import { Args, bytesToString, stringToBytes } from '@massalabs/as-types';
 import {
   Context,
@@ -25,7 +36,7 @@ import {
   transferCoins,
   validateAddress,
 } from '@massalabs/massa-as-sdk';
-import { Schema, Table, decodeRow } from '../lib/tables';
+import { Index, Reader, Schema, Table, decodeRow, readColumn } from '../lib/tables';
 
 export const TEMPLATE_NAME = 'RC-Tables';
 export const TEMPLATE_VERSION = '1.0.0';
@@ -97,6 +108,44 @@ export function remove(binaryArgs: StaticArray<u8>): void {
   settle(before);
 }
 
+// Batches: what the SDK's bulk tools send, one call per batch.
+
+export function insertMany(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  const rows = nextList(args, 'rows');
+  for (let i = 0; i < rows.length; i++) table.insert(decodeRow(table.schema, rows[i]));
+  settle(before);
+}
+
+export function updateMany(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  const rows = nextList(args, 'rows');
+  for (let i = 0; i < rows.length; i++) table.update(decodeRow(table.schema, rows[i]));
+  settle(before);
+}
+
+export function upsertMany(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  const rows = nextList(args, 'rows');
+  for (let i = 0; i < rows.length; i++) table.upsert(decodeRow(table.schema, rows[i]));
+  settle(before);
+}
+
+export function removeMany(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  const pks = nextList(args, 'pks');
+  for (let i = 0; i < pks.length; i++) table.delete(pks[i]);
+  settle(before);
+}
+
 export function addWriter(binaryArgs: StaticArray<u8>): void {
   const before = balance();
   const args = new Args(binaryArgs);
@@ -134,7 +183,93 @@ export function transferTable(binaryArgs: StaticArray<u8>): void {
   settle(before);
 }
 
+// ------------------------------------------------------------------------------------ alter --
+
+export function addColumn(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const name = args.nextString().expect('table is missing or invalid');
+  const data = args.nextBytes().expect('column is missing or invalid');
+  onlyTableOwner(name);
+  const r = new Reader(data);
+  const column = readColumn(r);
+  assert(r.done(), 'Trailing bytes after the column');
+  Table.open(name).addColumn(column);
+  generateEvent(createEvent('COLUMN_ADDED', [name, column.name]));
+  settle(before);
+}
+
+export function addIndex(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const name = args.nextString().expect('table is missing or invalid');
+  const index = args.nextString().expect('index is missing or invalid');
+  const columns = args.nextString().expect('columns is missing or invalid');
+  const desc = args.nextBool().expect('desc is missing or invalid');
+  onlyTableOwner(name);
+  Table.open(name).addIndex(Index.on(index, columns.split(','), desc));
+  generateEvent(createEvent('INDEX_ADDED', [name, index]));
+  settle(before);
+}
+
+export function dropIndex(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const name = args.nextString().expect('table is missing or invalid');
+  const index = args.nextString().expect('index is missing or invalid');
+  onlyTableOwner(name);
+  Table.open(name).dropIndex(index);
+  generateEvent(createEvent('INDEX_DROPPED', [name, index]));
+  settle(before);
+}
+
+export function buildIndex(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  const index = args.nextString().expect('index is missing or invalid');
+  const built = table.buildIndex(index, nextList(args, 'pks'));
+  generateEvent(createEvent('INDEX_PROGRESS', [table.name, index, built.toString(), table.count().toString()]));
+  settle(before);
+}
+
+export function finishIndex(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  const index = args.nextString().expect('index is missing or invalid');
+  table.finishIndex(index);
+  generateEvent(createEvent('INDEX_READY', [table.name, index]));
+  settle(before);
+}
+
+export function purgeIndex(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  const index = args.nextString().expect('index is missing or invalid');
+  table.purgeIndex(index, nextList(args, 'keys'));
+  settle(before);
+}
+
+export function rewriteRows(binaryArgs: StaticArray<u8>): void {
+  const before = balance();
+  const args = new Args(binaryArgs);
+  const table = writable(args.nextString().expect('table is missing or invalid'));
+  table.rewriteRows(nextList(args, 'pks'));
+  settle(before);
+}
+
 // ------------------------------------------------------------------------------- internals --
+
+/** A list argument: u32 count, then each item as bytes. At most 500 items per call. */
+function nextList(args: Args, what: string): StaticArray<u8>[] {
+  const n = args.nextU32().expect(what + ' is missing or invalid');
+  assert(n <= 500, 'At most 500 ' + what + ' per call');
+  const out: StaticArray<u8>[] = [];
+  for (let i: u32 = 0; i < n; i++) out.push(args.nextBytes().expect(what + ' is invalid'));
+  return out;
+}
 
 function tableOwner(name: string): string {
   const key = ownerKey(name);

@@ -156,6 +156,16 @@ export class MemoryDatastore implements DatastoreReader {
     this.dirty = false;
   }
 
+  /** Every key under a prefix, sorted (no call counted: a local helper). */
+  keysWithPrefix(prefix: Uint8Array): Uint8Array[] {
+    this.sort();
+    const out: Uint8Array[] = [];
+    for (let i = this.lowerBound(prefix); i < this.keys.length && startsWith(this.keys[i], prefix); i++) {
+      out.push(this.keys[i].slice());
+    }
+    return out;
+  }
+
   get(key: Uint8Array): Uint8Array | null {
     return this.values.get(idOf(key)) ?? null;
   }

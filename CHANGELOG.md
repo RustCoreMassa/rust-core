@@ -9,6 +9,16 @@ Launchpad contract version it works with.
 
 ## [Unreleased]
 
+### Added
+
+- **RustCore Tables** (docs/TABLES.md): queryable tables stored directly on Massa, with no
+  database or indexer. An AssemblyScript library for contracts (typed columns, primary key,
+  secondary indexes, insert / update / upsert / delete), an npm SDK (`tables-sdk/`) that queries
+  them straight from the node (filters, ranges, text prefixes, sorting, cursor pagination,
+  counts, `explain`), table changes (add a column with a default, add or drop an index) with a
+  migration tool and bulk updates sent as batches of contract calls, the generic RC-Tables
+  contract (tables from a wallet, not deployed) and a command line (`npm run tables`).
+
 ## [1.10.2] — 2026-11-27
 
 Works with the Launchpad contract **v1.8.0** and the Fair Launch contract **v1.0.0**, both live on

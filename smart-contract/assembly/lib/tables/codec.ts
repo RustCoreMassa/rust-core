@@ -14,7 +14,8 @@
 //
 // A row: u8 version (1), then per column in schema order: a presence byte (0 or 1) if the column
 // is nullable, then the value: fixed-size types little-endian, string / address / bytes as a
-// u32 little-endian length and the bytes.
+// u32 little-endian length and the bytes. A row may end before the last columns: those were
+// added after it was written and read as their default (or null).
 import { stringToBytes, bytesToString, bytesToU256, u256ToBytes } from '@massalabs/as-types';
 import { Address } from '@massalabs/massa-as-sdk';
 import { u256 } from 'as-bignum/assembly';
@@ -306,6 +307,12 @@ export function decodeRow(schema: Schema, data: StaticArray<u8>): Row {
   const row = new Row();
   for (let i = 0; i < schema.columns.length; i++) {
     const c = schema.columns[i];
+    if (r.done()) {
+      // Written before this column was added: its default, else null.
+      assert(c.defaultValue != null || c.nullable, 'Truncated row');
+      row.push(c.defaultValue);
+      continue;
+    }
     if (c.nullable && r.u8() == 0) {
       row.push(null);
       continue;

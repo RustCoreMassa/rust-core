@@ -19,12 +19,13 @@ import {
   rowPrefix,
   schemaKey,
   startsWith,
+  buildCountKey,
 } from '../lib/tables';
 
 // The same vectors are checked by the TypeScript SDK (tables-sdk/src/codec.spec.ts): both sides
 // must agree byte for byte on the format.
 const SCHEMA_HEX =
-  '01050269640500056f776e65720a000570726963650800067374617475730900046e6f7465090100020f62795f7374617475735f7072696365000203020d62795f70726963655f64657363010102';
+  '010000050269640500056f776e65720a000570726963650800067374617475730900046e6f7465090100020f62795f7374617475735f7072696365000203020d62795f70726963655f64657363010102';
 const ROW_HEX =
   '010700000000000000330000004155313242715a45513673427968524c79457566305962516d634632507344646b4e4e4731616b424a753958636a5a413165388813000000000000000000000000000000000000000000000000000000000000040000006f70656e00';
 const IDX_STATUS_PRICE_HEX =
@@ -99,6 +100,17 @@ describe('format', () => {
     expect(hex(s.serialize())).toBe(SCHEMA_HEX);
   });
 
+  test('schema bytes after changes (same vector as the SDK)', () => {
+    const idx = Index.on('by_level', ['level']);
+    const s = new Schema('t', [Column.u64('id'), Column.u32('level').withDefault(Val.u32(1))], 'id', [idx]);
+    s.indexes[0].building = true;
+    s.revision = 3;
+    expect(hex(s.serialize())).toBe('010300020269640500056c6576656c0402040000000100000000010862795f6c6576656c020101');
+    const back = Schema.deserialize('t', s.serialize());
+    expect(back.revision).toBe(3);
+    expect(back.indexes[0].building).toBe(true);
+  });
+
   test('row bytes', () => {
     expect(hex(encodeRow(orders().schema, order(7, ALICE, 5000, 'open')))).toBe(ROW_HEX);
   });
@@ -142,7 +154,6 @@ describe('table', () => {
     orders().install();
     expect(Storage.has(schemaKey('orders'))).toBe(true);
     expect(Table.open('orders').count()).toBe(0);
-    orders().install(); // same definition again: no change
     expect(Table.exists('orders')).toBe(true);
   });
 
@@ -262,10 +273,10 @@ describe('refusals', () => {
     }).toThrow();
   });
 
-  test('another schema under the same name', () => {
+  test('a table installed twice', () => {
     expect(() => {
       orders().install();
-      Table.define('orders', [Column.u64('id')], 'id').install();
+      orders().install();
     }).toThrow();
   });
 
@@ -303,3 +314,133 @@ describe('refusals', () => {
     }).toThrow();
   });
 });
+
+function seeded(): Table {
+  const t = orders();
+  t.install();
+  t.insert(order(1, ALICE, 30, 'open'));
+  t.insert(order(2, BOB, 10, 'open'));
+  t.insert(order(3, BOB, 20, 'closed'));
+  return t;
+}
+
+describe('alter', () => {
+  test('a new column with a default: old rows read it at once', () => {
+    const t = seeded();
+    t.addColumn(Column.u64('level').withDefault(Val.u64(1)));
+    const again = Table.open('orders');
+    expect(again.schema.revision).toBe(1);
+    expect(again.get(Val.u64(2))!.getU64(again.col('level'))).toBe(1);
+    again.insert(order(4, ALICE, 5, 'open').u64(7));
+    expect(again.get(Val.u64(4))!.getU64(5)).toBe(7);
+  });
+
+  test('a new nullable column reads null on old rows', () => {
+    const t = seeded();
+    t.addColumn(Column.string('memo', true));
+    expect(Table.open('orders').get(Val.u64(1))!.isNull(5)).toBe(true);
+  });
+
+  test('a new column needs a default or null', () => {
+    expect(() => {
+      const t = seeded();
+      t.addColumn(Column.u64('level'));
+    }).toThrow();
+  });
+
+  test('rewriteRows stores the default in the row', () => {
+    const t = seeded();
+    const key = concatKey(1);
+    const before = Storage.get(key).length;
+    t.addColumn(Column.u64('level').withDefault(Val.u64(1)));
+    t.rewriteRows([Val.u64(1), Val.u64(99)]);
+    expect(Storage.get(key).length).toBe(before + 8);
+    expect(Table.open('orders').get(Val.u64(1))!.getU64(5)).toBe(1);
+  });
+
+  test('an index added to an empty table is ready at once', () => {
+    const t = orders();
+    t.install();
+    t.addIndex(Index.on('by_owner', ['owner']));
+    expect(Table.open('orders').schema.indexes[2].building).toBe(false);
+  });
+
+  test('an index added to a table with rows is built in batches, then opened', () => {
+    const t = seeded();
+    t.addIndex(Index.on('by_owner', ['owner']));
+    const live = Table.open('orders');
+    expect(live.schema.indexes[2].building).toBe(true);
+    // Writes during the build maintain it already.
+    live.insert(order(4, ALICE, 1, 'open'));
+    live.update(order(3, BOB, 25, 'closed'));
+    expect(Storage.get(buildCountKey('orders', 'by_owner'))).toStrictEqual(Val.u64(2));
+    expect(() => {
+      Table.open('orders').finishIndex('by_owner');
+    }).toThrow();
+    expect(() => {
+      Table.open('orders').findBy('by_owner', [Val.address(new Address(BOB))]);
+    }).toThrow();
+    // The migration tool sends every primary key, in batches; done ones are skipped.
+    expect(live.buildIndex('by_owner', [Val.u64(1), Val.u64(2)])).toBe(4);
+    expect(live.buildIndex('by_owner', [Val.u64(3), Val.u64(4), Val.u64(50)])).toBe(4);
+    live.finishIndex('by_owner');
+    const done = Table.open('orders');
+    expect(done.schema.indexes[2].building).toBe(false);
+    expect(Storage.has(buildCountKey('orders', 'by_owner'))).toBe(false);
+    const bob = done.findBy('by_owner', [Val.address(new Address(BOB))]);
+    expect(bob.length).toBe(2);
+    expect(bob[0].getU64(0)).toBe(2);
+    expect(bob[1].getU64(0)).toBe(3);
+  });
+
+  test('deleting during a build keeps the counter right', () => {
+    const t = seeded();
+    t.addIndex(Index.on('by_owner', ['owner']));
+    const live = Table.open('orders');
+    live.buildIndex('by_owner', [Val.u64(1)]);
+    live.delete(Val.u64(1)); // had its entry
+    live.delete(Val.u64(2)); // had none
+    live.buildIndex('by_owner', [Val.u64(3)]);
+    live.finishIndex('by_owner');
+    expect(Table.open('orders').findBy('by_owner', []).length).toBe(1);
+  });
+
+  test('an index on an added column uses its default for old rows', () => {
+    const t = seeded();
+    t.addColumn(Column.u64('level').withDefault(Val.u64(1)));
+    t.addIndex(Index.on('by_level', ['level']));
+    t.buildIndex('by_level', [Val.u64(1), Val.u64(2), Val.u64(3)]);
+    t.finishIndex('by_level');
+    expect(Table.open('orders').findBy('by_level', [Val.u64(1)]).length).toBe(3);
+  });
+
+  test('drop an index, then purge its keys', () => {
+    const t = seeded();
+    const keys = indexKeys('by_status_price');
+    expect(keys.length).toBe(3);
+    expect(() => {
+      Table.open('orders').purgeIndex('by_status_price', indexKeys('by_status_price'));
+    }).toThrow();
+    t.dropIndex('by_status_price');
+    expect(Table.open('orders').schema.indexes.length).toBe(1);
+    expect(() => {
+      Table.open('orders').addIndex(Index.on('by_status_price', ['status']));
+    }).toThrow();
+    expect(t.purgeIndex('by_status_price', keys)).toBe(3);
+    expect(indexKeys('by_status_price').length).toBe(0);
+    t.addIndex(Index.on('by_status_price', ['status']));
+    expect(Table.open('orders').schema.indexes[1].building).toBe(true);
+  });
+
+  test('purge refuses keys of another index', () => {
+    expect(() => {
+      const t = seeded();
+      t.dropIndex('by_status_price');
+      t.purgeIndex('by_status_price', indexKeys('by_price_desc'));
+    }).toThrow();
+  });
+});
+
+function concatKey(id: u64): StaticArray<u8> {
+  return keysUnder(rowPrefix('orders'))[i32(id) - 1];
+}

@@ -1,4 +1,4 @@
-// Query planning and execution over a table's keys (docs/TABLES.md, "Interogări").
+// Query planning and execution over a table's keys (docs/TABLES.md, "Queries").
 //
 // A query picks one access path, either the rows themselves (sorted by primary key) or a
 // secondary index (sorted by its columns, then the primary key), and turns as many conditions as
@@ -95,7 +95,8 @@ export function planQuery(schema: Schema, conditions: readonly Condition[], orde
   if (order) schema.column(order.column);
   const paths: Path[] = [
     { index: null, columns: [schema.primaryKey], desc: false, prefix: rowPrefix(schema.name) },
-    ...schema.indexes.map((index) => ({
+    // A building index lacks entries of older rows: never read from it.
+    ...schema.indexes.filter((index) => !index.building).map((index) => ({
       index,
       columns: index.columns,
       desc: index.desc,

@@ -8,14 +8,33 @@ import { Schema } from './schema';
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 1000;
 
-export class RustCoreTables {
-  private schemas = new Map<string, Promise<Schema>>();
+export interface TablesOptions {
+  /**
+   * How long a schema is trusted before it is read again (default 30 s): a dropped index must
+   * not be read once its keys are purged, so keep this well under the time between a drop and
+   * its purge.
+   */
+  readonly schemaTtlMs?: number;
+}
 
-  constructor(readonly reader: DatastoreReader) {}
+export class RustCoreTables {
+  private schemas = new Map<string, { at: number; schema: Promise<Schema> }>();
+  private readonly ttl: number;
+
+  constructor(
+    readonly reader: DatastoreReader,
+    options: TablesOptions = {},
+  ) {
+    this.ttl = options.schemaTtlMs ?? 30_000;
+  }
 
   /** Tables of `contract`, read through massa-web3's `PublicAPI`. */
-  static fromMassa(api: MassaPublicApi, contract: string, options?: MassaReaderOptions): RustCoreTables {
-    return new RustCoreTables(massaReader(api, contract, options));
+  static fromMassa(
+    api: MassaPublicApi,
+    contract: string,
+    options?: MassaReaderOptions & TablesOptions,
+  ): RustCoreTables {
+    return new RustCoreTables(massaReader(api, contract, options), options);
   }
 
   /** Names of every table the contract publishes. */
@@ -36,18 +55,17 @@ export class RustCoreTables {
     return new TableRef(this, name);
   }
 
-  /** The table's schema, read once and then cached. */
-  schema(name: string): Promise<Schema> {
-    let s = this.schemas.get(name);
-    if (!s) {
-      s = this.reader.getValues([schemaKey(name)]).then(([v]) => {
-        if (!v) throw new Error(`Unknown table ${name}`);
-        return Schema.deserialize(name, v);
-      });
-      s.catch(() => this.schemas.delete(name));
-      this.schemas.set(name, s);
-    }
-    return s;
+  /** The table's schema, read once and then cached (`fresh` reads it again, e.g. after a change). */
+  schema(name: string, options: { fresh?: boolean } = {}): Promise<Schema> {
+    const cached = this.schemas.get(name);
+    if (cached && !options.fresh && Date.now() - cached.at < this.ttl) return cached.schema;
+    const schema = this.reader.getValues([schemaKey(name)]).then(([v]) => {
+      if (!v) throw new Error(`Unknown table ${name}`);
+      return Schema.deserialize(name, v);
+    });
+    schema.catch(() => this.schemas.delete(name));
+    this.schemas.set(name, { at: Date.now(), schema });
+    return schema;
   }
 }
 

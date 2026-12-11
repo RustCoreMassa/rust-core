@@ -3,7 +3,20 @@
 // Every write changes the row and all its index entries in the same call, so a reader never sees
 // an index that points at a missing row or at an old value. Storage is paid by the contract, as
 // for any write: callers send the MAS (see the generic rc-tables contract for one way).
-import { bytesToU64, u64ToBytes } from '@massalabs/as-types';
+//
+// Changing a table (ALTER):
+// - addColumn: appended to the schema; existing rows read the column's default (or null) at once,
+//   with no write. rewriteRows stores the default in rows, in batches, when wanted.
+// - addIndex on a table with rows: the index is marked building. New writes already maintain it;
+//   buildIndex adds the entries of existing rows in batches (the SDK's migration tool pages
+//   through the row keys and sends them), and finishIndex opens it to readers once every row has
+//   its entry, which a counter proves.
+// - dropIndex: gone from the schema at once (readers stop using it); its keys are deleted in
+//   batches by purgeIndex.
+//
+// Contracts should read the stored schema at run time (`Table.open`), so that they follow these
+// changes; `Table.define` is for the constructor, with `install`.
+import { bytesToU64, stringToBytes, u64ToBytes } from '@massalabs/as-types';
 import { Storage } from '@massalabs/massa-as-sdk';
 import {
   MAX_KEY_LENGTH,
@@ -26,6 +39,11 @@ import { Column, Index, Schema, fixedSize } from './schema';
 
 const EMPTY = new StaticArray<u8>(0);
 
+/** Entries a building index already has, `rct:v1:b:<table>:<index>`, u64. */
+export function buildCountKey(table: string, index: string): StaticArray<u8> {
+  return stringToBytes('rct:v1:b:' + table + ':' + index);
+}
+
 export class Table {
   constructor(readonly schema: Schema) {}
 
@@ -34,7 +52,7 @@ export class Table {
     return new Table(new Schema(name, columns, primaryKey, indexes));
   }
 
-  /** A table read from its stored schema, e.g. in a contract that hosts tables for others. */
+  /** The table as stored, with every change made since it was installed. */
   static open(name: string): Table {
     const key = schemaKey(name);
     assert(Storage.has(key), 'Unknown table ' + name);
@@ -49,18 +67,10 @@ export class Table {
     return this.schema.table;
   }
 
-  /**
-   * Publishes the schema, in the contract's constructor. Again later with the same definition is
-   * harmless; a different definition is refused (v1 has no schema changes).
-   */
+  /** Publishes a new table, in the contract's constructor (or when a user creates one). */
   install(): void {
-    const key = schemaKey(this.name);
-    const data = this.schema.serialize();
-    if (Storage.has(key)) {
-      assert(bytesEqual(Storage.get(key), data), 'Table ' + this.name + ' exists with another schema');
-      return;
-    }
-    Storage.set(key, data);
+    assert(!Table.exists(this.name), 'Table ' + this.name + ' already exists');
+    this.saveSchema();
     Storage.set(countKey(this.name), u64ToBytes(0));
   }
 
@@ -72,8 +82,7 @@ export class Table {
   }
 
   count(): u64 {
-    const key = countKey(this.name);
-    return Storage.has(key) ? bytesToU64(Storage.get(key)) : 0;
+    return readU64(countKey(this.name));
   }
 
   has(pk: StaticArray<u8>): bool {
@@ -93,7 +102,13 @@ export class Table {
     assert(!Storage.has(key), 'A row with this primary key already exists');
     Storage.set(key, encodeRow(this.schema, row));
     for (let i = 0; i < this.schema.indexes.length; i++) {
-      Storage.set(this.indexKey(this.schema.indexes[i], row), EMPTY);
+      const idx = this.schema.indexes[i];
+      const k = this.indexKey(idx, row);
+      if (idx.building) {
+        if (Storage.has(k)) continue;
+        this.addBuilt(idx, 1);
+      }
+      Storage.set(k, EMPTY);
     }
     this.addCount(1);
   }
@@ -108,6 +123,14 @@ export class Table {
       const idx = this.schema.indexes[i];
       const before = this.indexKey(idx, old);
       const after = this.indexKey(idx, row);
+      if (idx.building) {
+        // The row may not have its entry yet: count the one this write creates.
+        const had = Storage.has(before);
+        if (had && !bytesEqual(before, after)) Storage.del(before);
+        if (!had) this.addBuilt(idx, 1);
+        Storage.set(after, EMPTY);
+        continue;
+      }
       if (bytesEqual(before, after)) continue;
       Storage.del(before);
       Storage.set(after, EMPTY);
@@ -127,11 +150,112 @@ export class Table {
     assert(Storage.has(key), 'No row with this primary key');
     const old = decodeRow(this.schema, Storage.get(key));
     for (let i = 0; i < this.schema.indexes.length; i++) {
-      Storage.del(this.indexKey(this.schema.indexes[i], old));
+      const idx = this.schema.indexes[i];
+      const k = this.indexKey(idx, old);
+      if (idx.building) {
+        if (!Storage.has(k)) continue;
+        this.addBuilt(idx, -1);
+      }
+      Storage.del(k);
     }
     Storage.del(key);
     this.addCount(-1);
   }
+
+  // ------------------------------------------------------------------------------- ALTER --
+
+  /** Appends a column; it must be nullable or have a default, which existing rows read. */
+  addColumn(column: Column): void {
+    assert(column.nullable || column.defaultValue != null, 'A new column needs a default or must be nullable');
+    const columns = this.schema.columns.slice(0);
+    columns.push(column);
+    this.replaceSchema(columns, this.schema.indexes);
+  }
+
+  /**
+   * Adds an index. On an empty table it is ready at once; otherwise it is building until
+   * buildIndex has covered every row and finishIndex is called.
+   */
+  addIndex(index: Index): void {
+    // Keys of a dropped index of the same name must be purged first.
+    const leftovers = Storage.getKeys(indexPrefix(this.name, index.name));
+    assert(leftovers.length == 0, 'Purge the old index ' + index.name + ' first');
+    const indexes = this.schema.indexes.slice(0);
+    index.building = this.count() > 0;
+    indexes.push(index);
+    this.replaceSchema(this.schema.columns, indexes);
+    if (index.building) Storage.set(buildCountKey(this.name, index.name), u64ToBytes(0));
+  }
+
+  /**
+   * Adds the index entries of these rows (primary keys from Val), skipping rows that have one
+   * and keys with no row. Returns how many rows the index covers now.
+   */
+  buildIndex(name: string, pks: StaticArray<u8>[]): u64 {
+    const idx = this.index(name);
+    assert(idx.building, 'Index ' + name + ' is already built');
+    for (let i = 0; i < pks.length; i++) {
+      const key = this.rowKey(pks[i]);
+      if (!Storage.has(key)) continue;
+      const k = this.indexKey(idx, decodeRow(this.schema, Storage.get(key)));
+      if (Storage.has(k)) continue;
+      Storage.set(k, EMPTY);
+      this.addBuilt(idx, 1);
+    }
+    return readU64(buildCountKey(this.name, name));
+  }
+
+  /** Opens a building index to readers, once it covers every row. */
+  finishIndex(name: string): void {
+    const idx = this.index(name);
+    assert(idx.building, 'Index ' + name + ' is already built');
+    const built = readU64(buildCountKey(this.name, name));
+    const rows = this.count();
+    assert(built == rows, 'Index ' + name + ' covers ' + built.toString() + ' of ' + rows.toString() + ' rows');
+    idx.building = false;
+    this.replaceSchema(this.schema.columns, this.schema.indexes);
+    Storage.del(buildCountKey(this.name, name));
+  }
+
+  /** Removes an index from the schema at once; purgeIndex then deletes its keys. */
+  dropIndex(name: string): void {
+    const idx = this.index(name);
+    const indexes: Index[] = [];
+    for (let i = 0; i < this.schema.indexes.length; i++) {
+      if (this.schema.indexes[i].name != name) indexes.push(this.schema.indexes[i]);
+    }
+    if (idx.building) Storage.del(buildCountKey(this.name, name));
+    this.replaceSchema(this.schema.columns, indexes);
+  }
+
+  /** Deletes keys of a dropped index (listed by the SDK's migration tool). Returns how many. */
+  purgeIndex(name: string, keys: StaticArray<u8>[]): i32 {
+    for (let i = 0; i < this.schema.indexes.length; i++) {
+      assert(this.schema.indexes[i].name != name, 'Index ' + name + ' is in use: drop it first');
+    }
+    const prefix = indexPrefix(this.name, name);
+    let n = 0;
+    for (let i = 0; i < keys.length; i++) {
+      assert(startsWith(keys[i], prefix), 'Not a key of index ' + name);
+      if (!Storage.has(keys[i])) continue;
+      Storage.del(keys[i]);
+      n++;
+    }
+    return n;
+  }
+
+  /** Stores these rows again in the current format, writing defaults of added columns. */
+  rewriteRows(pks: StaticArray<u8>[]): void {
+    for (let i = 0; i < pks.length; i++) {
+      const key = this.rowKey(pks[i]);
+      if (!Storage.has(key)) continue;
+      const stored = Storage.get(key);
+      const data = encodeRow(this.schema, decodeRow(this.schema, stored));
+      if (!bytesEqual(stored, data)) Storage.set(key, data);
+    }
+  }
+
+  // ------------------------------------------------------------------------ for contracts --
 
   /**
    * Rows whose leading index columns equal `values` (nulls allowed), in index order, at most
@@ -140,6 +264,7 @@ export class Table {
    */
   findBy(index: string, values: Array<StaticArray<u8> | null>, limit: i32 = 100): Row[] {
     const idx = this.index(index);
+    assert(!idx.building, 'Index ' + index + ' is still building');
     assert(values.length <= idx.positions.length, 'More values than index columns');
     let prefix = indexPrefix(this.name, idx.name);
     for (let i = 0; i < values.length; i++) {
@@ -160,12 +285,31 @@ export class Table {
     return rows;
   }
 
+  // --------------------------------------------------------------------------- internals --
+
   private index(name: string): Index {
     for (let i = 0; i < this.schema.indexes.length; i++) {
       if (this.schema.indexes[i].name == name) return this.schema.indexes[i];
     }
     assert(false, 'Unknown index ' + name);
     return this.schema.indexes[0];
+  }
+
+  /** Validates and stores a changed schema, one revision up. */
+  private replaceSchema(columns: Column[], indexes: Index[]): void {
+    const building: bool[] = [];
+    for (let i = 0; i < indexes.length; i++) building.push(indexes[i].building);
+    const next = new Schema(this.name, columns, this.schema.columns[this.schema.pk].name, indexes);
+    for (let i = 0; i < indexes.length; i++) next.indexes[i].building = building[i];
+    // Updated in place, for callers holding this table.
+    this.schema.columns = next.columns;
+    this.schema.indexes = next.indexes;
+    this.schema.revision = this.schema.revision + 1;
+    this.saveSchema();
+  }
+
+  private saveSchema(): void {
+    Storage.set(schemaKey(this.name), this.schema.serialize());
   }
 
   private rowKey(pk: StaticArray<u8>): StaticArray<u8> {
@@ -211,4 +355,13 @@ export class Table {
   private addCount(delta: i64): void {
     Storage.set(countKey(this.name), u64ToBytes(u64(i64(this.count()) + delta)));
   }
+
+  private addBuilt(idx: Index, delta: i64): void {
+    const key = buildCountKey(this.name, idx.name);
+    Storage.set(key, u64ToBytes(u64(i64(readU64(key)) + delta)));
+  }
+}
+
+function readU64(key: StaticArray<u8>): u64 {
+  return Storage.has(key) ? bytesToU64(Storage.get(key)) : 0;
 }

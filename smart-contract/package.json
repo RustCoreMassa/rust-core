@@ -2,7 +2,7 @@
   "name": "rust-core-contracts",
   "version": "1.10.2",
   "private": true,
-  "description": "RustCore smart contracts — the Launchpad and its templates (AssemblyScript, Massa)",
+  "description": "RustCore smart contracts \u2014 the Launchpad and its templates (AssemblyScript, Massa)",
   "license": "SEE LICENSE IN ../LICENSE.md",
   "author": "Whisky098",
   "type": "module",
@@ -14,7 +14,9 @@
     "deploy:fair-launch": "npm run build && node --stack-size=16000 --import tsx src/deploy-fair-launch.ts",
     "upgrade": "npm run build && node --stack-size=16000 --import tsx src/upgrade.ts",
     "verify": "npm run build && tsx src/verify.ts",
-    "check:templates": "tsx src/check-templates.ts"
+    "check:templates": "tsx src/check-templates.ts",
+    "deploy:tables": "npm run build && node --stack-size=16000 --import tsx src/tables.ts deploy",
+    "tables": "node --import tsx src/tables.ts"
   },
   "devDependencies": {
     "@as-pect/cli": "^9.0.0",
