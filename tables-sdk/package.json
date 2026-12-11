@@ -1,0 +1,23 @@
+{
+  "name": "@rustcore/tables",
+  "version": "0.1.0",
+  "description": "RustCore Tables SDK: query tables stored on the Massa blockchain (pagination, filters, indexes) straight from the node",
+  "license": "SEE LICENSE IN ../LICENSE.md",
+  "author": "Whisky098",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.2",
+    "vitest": "^4.0.8"
+  }
+}
