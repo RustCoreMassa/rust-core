@@ -24,6 +24,11 @@ export interface DusaConfig {
   readonly binSteps: readonly number[];
   /** Dusa's app, for links to a pool; null when it has none for this network. */
   readonly appUrl: string | null;
+  /**
+   * The dollar token whose MAS pools give MAS its USD price (USDC.e on mainnet: 6 decimals,
+   * pools in this Factory); null where there is none.
+   */
+  readonly usd: { readonly token: string; readonly decimals: number } | null;
 }
 
 export interface NetworkConfig {
@@ -85,6 +90,7 @@ export const NETWORKS: Readonly<Record<NetworkId, NetworkConfig>> = {
       wmas: 'AS12U4TZfNK7qoLyEERBBRDMu8nm5MKoRzPXDXans4v9wdATZedz9',
       binSteps: [20, 25, 50, 100],
       appUrl: 'https://app.dusa.io',
+      usd: { token: 'AS1hCJXjndR4c9vekLWsXGnrdigp4AaZ7uYG3UKFzzKnWVsrNLPJ', decimals: 6 },
     },
     // smart-contract/deployments/fair-launch-mainnet.json (v1.0.0, deployed 2026-11-17).
     fairLaunchAddress: 'AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3',
@@ -108,6 +114,7 @@ export const NETWORKS: Readonly<Record<NetworkId, NetworkConfig>> = {
       wmas: 'AS12FW5Rs5YN2zdpEnqwj4iHUUPt9R4Eqjq2qtpJFNKW3mn33RuLU',
       binSteps: [20],
       appUrl: null,
+      usd: null,
     },
     // smart-contract/deployments/fair-launch-buildnet.json (v1.0.0: trade history with each
     // trade's operation, minimum time on the curve 10 min, target 200 MAS). Earlier ones in

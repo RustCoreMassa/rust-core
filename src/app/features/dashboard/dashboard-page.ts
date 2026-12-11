@@ -8,12 +8,17 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Args } from '@massalabs/massa-web3';
+import { environment } from '../../../environments/environment';
+import { DusaPrices } from '../../core/dusa/dusa-prices';
+import { FairLaunchReader } from '../../core/fairlaunch/fair-launch-reader';
 import { IndexedListing, IndexerApi } from '../../core/indexer/indexer-api';
 import { ItemsSource } from '../../core/launchpad/collection-items';
 import { CollectionReader } from '../../core/launchpad/collection-reader';
+import { demoHoldings } from '../../core/launchpad/demo-balance';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
 import { Registry } from '../../core/launchpad/registry';
 import { listingCanRevive } from '../../core/launchpad/listing-state';
@@ -28,21 +33,33 @@ import {
   SOURCE_IMPORTED,
   categoryLabel,
 } from '../../core/launchpad/records';
+import { formatShare, holdingKey, portfolio } from '../../core/launchpad/portfolio';
 import { PHASE_LABELS, presalePhase } from '../../core/launchpad/presale-state';
+import {
+  HeldToken,
+  TokenBalances,
+  balanceCandidates,
+  heldTokens,
+  masHolding,
+  ValuedToken,
+  valueTokens,
+} from '../../core/launchpad/token-balances';
 import { TokenReader } from '../../core/launchpad/token-reader';
 import { Transactions } from '../../core/launchpad/transactions';
 import { MasPipe } from '../../shared/pipes/units-pipe';
+import { formatBalance, formatUsd } from '../../core/utils/display-amount';
 import { NetworkStore } from '../../core/network/network-store';
 import { toUserMessage } from '../../core/utils/user-error';
 import { WalletStore } from '../../core/wallet/wallet-store';
 import { ConnectWalletDialog } from '../../layout/connect-wallet-dialog/connect-wallet-dialog';
 import { ProjectBadges } from '../../shared/ui/project-badges/project-badges';
 import { ProjectLogo } from '../../shared/ui/project-logo/project-logo';
+import { BalanceRing } from './balance-ring';
 import { CollectionCard } from './collection-card';
 import { ImportDialog } from './import-dialog';
 import { OwnedNftCard } from './owned-nft-card';
 
-type Tab = 'tokens' | 'collections' | 'nfts' | 'listings' | 'presales';
+type Tab = 'balance' | 'nfts' | 'tokens' | 'collections' | 'listings' | 'presales';
 
 interface MyProject {
   project: Project;
@@ -73,7 +90,7 @@ interface MyNfts {
 /** NFT cards shown at first, and added by each "Show more". */
 const NFT_STEP = 24;
 
-/** The connected wallet's launches, imports and NFTs. */
+/** The connected wallet's token balances, NFTs, launches, imports, listings and presales. */
 @Component({
   selector: 'app-dashboard-page',
   imports: [
@@ -86,6 +103,8 @@ const NFT_STEP = 24;
     OwnedNftCard,
     CollectionCard,
     MasPipe,
+    NgTemplateOutlet,
+    BalanceRing,
   ],
   templateUrl: './dashboard-page.html',
   styleUrl: './dashboard-page.scss',
@@ -97,12 +116,38 @@ export class DashboardPage {
   private readonly registry = inject(Registry);
   protected readonly network = inject(NetworkStore);
   private readonly tokens = inject(TokenReader);
+  private readonly tokenBalances = inject(TokenBalances);
+  private readonly fairLaunch = inject(FairLaunchReader);
+  private readonly prices = inject(DusaPrices);
   private readonly collections = inject(CollectionReader);
   private readonly api = inject(IndexerApi);
   private readonly store = inject(ProjectStore);
   private readonly transactions = inject(Transactions);
+  private readonly query = toSignal(inject(ActivatedRoute).queryParamMap);
 
-  protected readonly tab = signal<Tab>('tokens');
+  protected readonly tab = signal<Tab>('balance');
+  /** Development builds: /me?demo fills My Balance with made-up holdings (environment.demoBalance). */
+  protected readonly demoAvailable = environment.demoBalance !== null;
+  protected readonly demo = computed(() => this.demoAvailable && !!this.query()?.has('demo'));
+  /** MAS, then the tokens launched on RustCore that the wallet holds; null while loading. */
+  protected readonly held = signal<HeldToken[] | null>(null);
+  /** MAS per whole token, by token address, for the tokens priced so far. */
+  private readonly masPerToken = signal<ReadonlyMap<string, number>>(new Map());
+  /** USD per MAS; null until read, or where Dusa has no dollar pool. */
+  private readonly masUsd = signal<number | null>(null);
+  /** True while prices are being read. */
+  protected readonly pricing = signal(false);
+  /** The holdings with their value in USD, in the list's order. */
+  protected readonly holdings = computed(() => {
+    const held = this.held();
+    return held ? valueTokens(held, this.masPerToken(), this.masUsd()) : null;
+  });
+  /** The ring: each valued row's share and colour, the total. */
+  protected readonly portfolio = computed(() => portfolio(this.holdings() ?? []));
+  /** The ring segment highlighted from the ring or the list (a row key, or 'other'). */
+  protected readonly active = signal<string | null>(null);
+  protected readonly formatBalance = formatBalance;
+  protected readonly formatUsd = formatUsd;
   /** Per kind; null while loading. */
   protected readonly mine = signal<[MyProject[] | null, MyProject[] | null]>([null, null]);
   /** null while loading. */
@@ -147,9 +192,21 @@ export class DashboardPage {
       const address = this.wallet.address();
       this.network.network();
       const deployed = !!this.launchpad.address();
+      const demo = this.demo();
       untracked(() => {
         this.run++;
         this.mine.set([null, null]);
+        this.held.set(null);
+        this.masPerToken.set(new Map());
+        this.masUsd.set(null);
+        this.pricing.set(false);
+        this.active.set(null);
+        if (demo && environment.demoBalance) {
+          const { held, masPerToken } = demoHoldings(environment.demoBalance);
+          this.held.set(held);
+          this.masPerToken.set(masPerToken);
+          this.masUsd.set(environment.demoBalance.masUsd);
+        }
         this.nfts.set(null);
         this.nftsShown.set(NFT_STEP);
         this.presales.set(null);
@@ -163,6 +220,8 @@ export class DashboardPage {
     effect(() => {
       const tab = this.tab();
       const address = this.wallet.address();
+      if (tab === 'balance' && address && this.launchpad.address() && !this.demo())
+        untracked(() => this.held() === null && void this.loadBalances(address, this.run));
       if (tab === 'nfts' && address && this.launchpad.address())
         untracked(() => this.nfts() === null && void this.loadNfts(address, this.run));
       if (tab === 'listings' && address && this.launchpad.address())
@@ -170,6 +229,28 @@ export class DashboardPage {
       if (tab === 'presales' && address && this.launchpad.address())
         untracked(() => this.presales() === null && void this.loadPresales(address, this.run));
     });
+  }
+
+  /** The colour of a row's value: its ring segment's. */
+  protected rowColor(row: ValuedToken): string | null {
+    return this.portfolio().rows.get(holdingKey(row))?.color ?? null;
+  }
+
+  /** A row's share of the total, as text; null without a value. */
+  protected rowShare(row: ValuedToken): string | null {
+    const share = this.portfolio().rows.get(holdingKey(row));
+    return share ? formatShare(share.tenths) : null;
+  }
+
+  /** Highlights a row's segment in the ring (a row folded into "Other" highlights that one). */
+  protected highlight(row: ValuedToken | null): void {
+    this.active.set(row ? (this.portfolio().rows.get(holdingKey(row))?.slice ?? null) : null);
+  }
+
+  /** Whether a row is drawn in the highlighted segment. */
+  protected lit(row: ValuedToken): boolean {
+    const active = this.active();
+    return active !== null && this.portfolio().rows.get(holdingKey(row))?.slice === active;
   }
 
   protected moreNfts(): void {
@@ -246,6 +327,70 @@ export class DashboardPage {
       }
     } catch (err) {
       if (run === this.run) this.error.set(toUserMessage(err));
+    }
+  }
+
+  /**
+   * The wallet's MAS and its balance in every token launched on RustCore (Launchpad launches and
+   * Fair launch memecoins), from the chain; then their prices. If the memecoins can't be read,
+   * the rest still shows.
+   */
+  private async loadBalances(address: string, run: number): Promise<void> {
+    try {
+      const [launches] = await Promise.all([
+        this.fairLaunch.address()
+          ? this.fairLaunch.all().catch((err) => {
+              console.warn('[fair launch] launches unread, balances without memecoins:', err);
+              if (run === this.run)
+                this.error.set("Memecoins couldn't be read: they're missing below.");
+              return [];
+            })
+          : [],
+        this.store.load(KIND_TOKEN),
+      ]);
+      const tokens = this.store.list(KIND_TOKEN)();
+      if (tokens.error && run === this.run) this.error.set(tokens.error);
+      const candidates = balanceCandidates(tokens.projects, launches);
+      const [mas, balances] = await Promise.all([
+        this.tokenBalances.mas(address),
+        this.tokenBalances.of(candidates, address),
+      ]);
+      if (run !== this.run) return;
+      const held = [masHolding(mas), ...heldTokens(candidates, balances)];
+      this.held.set(held);
+      await this.loadPrices(held, run);
+    } catch (err) {
+      if (run === this.run) this.error.set(toUserMessage(err));
+    }
+  }
+
+  /**
+   * MAS in USD and each token in MAS: a memecoin on its curve at the curve's price, any other
+   * token from its Dusa pools — one token at a time (the public RPC rejects bursts). A price that
+   * can't be read is left out: that token shows no value.
+   */
+  private async loadPrices(held: readonly HeldToken[], run: number): Promise<void> {
+    this.pricing.set(true);
+    try {
+      const masUsd = await this.prices.masUsd().catch((err) => {
+        console.warn('[dusa] MAS price unread:', err);
+        return null;
+      });
+      if (run !== this.run) return;
+      this.masUsd.set(masUsd);
+      for (const token of held) {
+        if (token.kind === 'mas') continue;
+        const price =
+          token.curvePrice ??
+          (await this.prices.tokenMas(token.address, token.decimals).catch((err) => {
+            console.warn(`[dusa] ${token.symbol} price unread:`, err);
+            return null;
+          }));
+        if (run !== this.run) return;
+        if (price !== null) this.masPerToken.update((m) => new Map(m).set(token.address, price));
+      }
+    } finally {
+      if (run === this.run) this.pricing.set(false);
     }
   }
 

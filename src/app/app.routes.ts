@@ -89,7 +89,7 @@ export const routes: Routes = [
   },
   {
     path: 'me',
-    title: 'My launches · RustCore',
+    title: 'My dashboard · RustCore',
     loadComponent: () => import('./features/dashboard/dashboard-page').then((m) => m.DashboardPage),
   },
   {

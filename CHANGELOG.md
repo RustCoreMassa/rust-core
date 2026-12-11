@@ -9,6 +9,24 @@ Launchpad contract version it works with.
 
 ## [Unreleased]
 
+### Added
+
+- My dashboard: a **My Balance** tab, in the style of a wallet — your MAS,
+  then every token of RustCore that you hold (the Launchpad's launches, the tokens imported
+  into its registry, marked "Imported", and the Fair launch memecoins), each with its value in
+  USD and its amount. An imported token without the standard balance entry is asked its
+  `balanceOf`.
+  Tokens with a value come first, largest first, then the others. Balances are read from the
+  chain in a few requests; prices from Dusa's V2 pools (MAS from its USDC.e pools, a token from
+  its MAS pools; a pool empty on one side never sets a price), and a memecoin still on its
+  bonding curve at the curve's price.
+  Beside the list, a ring shows how the value splits: one segment per token with a value, the
+  total in the middle; each value is written in its segment's colour, with its share of the
+  total under the amount. Hovering a segment or a row shows that token in the middle. Past
+  seven tokens with a value, the smallest fold into one grey "Other" segment.
+- Development builds only: /me?demo shows My Balance with made-up holdings, to see the ring
+  without a wallet. `npm run smoke` fails if they ever reach the published build.
+
 ### Changed
 
 - Reads: the chain first everywhere, and the RustCore API only when a chain read fails — for
@@ -18,6 +36,8 @@ Launchpad contract version it works with.
   projects are missing from it. Slow reads stay API first, the chain as their fallback: large
   collections, /marketplace, an NFT's older sales and My NFTs. Checks before a transaction
   (import, presale creation) stay on the chain only.
+- My dashboard: the tabs are now My Balance, My NFTs, Tokens, Collections, Listings, Presales,
+  and the page opens on My Balance; its title is "My dashboard", like the menu entry.
 - My dashboard: My NFTs shows a card per NFT — its image on top, then its name, its collection
   and the start of its description (24 at a time, "Show more" for the rest) — and Collections a
   card per collection: its banner on top (its logo when it has none), then its name, the start of
@@ -30,8 +50,8 @@ Launchpad contract version it works with.
 
 ### Fixed
 
-- My NFTs could scan an incomplete list of collections when another page was still loading
-  it: it now waits for the whole list.
+- My NFTs (and the new My Balance) could scan an incomplete list of collections or tokens when
+  another page was still loading it: they now wait for the whole list.
 - Presales of tokens with few decimals: the contract gives each wallet whole token units for
   everything it put in, and the MAS above the last whole unit buy nothing (they go to the
   presale's owner if it succeeds). The contribution form now says how much of the amount buys

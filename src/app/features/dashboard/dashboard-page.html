@@ -1,20 +1,48 @@
 <section class="page container">
   <header class="page-head">
     <span class="label">Dashboard</span>
-    <h1>My launches</h1>
-    <p>Tokens and collections you launched or imported, the NFTs you hold and sell.</p>
+    <h1>My dashboard</h1>
+    <p>
+      The tokens and NFTs you hold, the tokens and collections you launched or imported, your
+      listings and presales.
+    </p>
   </header>
 
   @if (!launchpad.address()) {
     <div class="notice">The Launchpad isn't deployed on {{ network.config().label }} yet.</div>
-  } @else if (!wallet.connected()) {
+  } @else if (!wallet.connected() && !demo()) {
     <div class="card connect">
-      <p>Connect your wallet to see your launches.</p>
+      <p>Connect your wallet to see your dashboard.</p>
       <button class="btn btn-red" type="button" (click)="connect()">Connect wallet</button>
+      @if (demoAvailable) {
+        <a class="demo-link" routerLink="/me" [queryParams]="{ demo: '' }"
+          >Development build: see My Balance with demo data</a
+        >
+      }
     </div>
   } @else {
     <div class="toolbar">
       <div class="chips" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          class="chip"
+          [class.selected]="tab() === 'balance'"
+          [attr.aria-selected]="tab() === 'balance'"
+          (click)="tab.set('balance')"
+        >
+          My Balance
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="chip"
+          [class.selected]="tab() === 'nfts'"
+          [attr.aria-selected]="tab() === 'nfts'"
+          (click)="tab.set('nfts')"
+        >
+          My NFTs
+        </button>
         <button
           type="button"
           role="tab"
@@ -34,16 +62,6 @@
           (click)="tab.set('collections')"
         >
           Collections
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="chip"
-          [class.selected]="tab() === 'nfts'"
-          [attr.aria-selected]="tab() === 'nfts'"
-          (click)="tab.set('nfts')"
-        >
-          My NFTs
         </button>
         <button
           type="button"
@@ -80,7 +98,121 @@
       <div class="notice notice-error" role="alert">{{ message }}</div>
     }
 
-    @if (tab() === 'presales') {
+    @if (!wallet.connected() && tab() !== 'balance') {
+      <div class="card connect">
+        <p>Connect your wallet to see this tab: only My Balance has demo data.</p>
+        <button class="btn btn-red" type="button" (click)="connect()">Connect wallet</button>
+      </div>
+    } @else if (tab() === 'balance') {
+      @if (demo()) {
+        <div class="notice demo-notice">
+          Demo data: made-up balances and prices, in development builds only.
+          <a routerLink="/me">Show my wallet</a>
+        </div>
+      }
+      <div class="wallet-balance">
+        <app-balance-ring
+          class="balance-chart"
+          [slices]="portfolio().slices"
+          [total]="portfolio().total"
+          [loading]="holdings() === null || (pricing() && portfolio().total === null)"
+          [(active)]="active"
+        />
+
+        <div class="card holdings">
+          @if (holdings() === null) {
+            @for (n of [1, 2, 3]; track n) {
+              <div class="holding">
+                <span class="skeleton token-icon"></span>
+                <span class="holding-names"><span class="skeleton" style="width: 40%"></span></span>
+              </div>
+            }
+          } @else {
+            @for (row of holdings(); track row.kind + row.address) {
+              @if (row.link) {
+                <a
+                  class="holding"
+                  [class.lit]="lit(row)"
+                  [routerLink]="row.link"
+                  (mouseenter)="highlight(row)"
+                  (mouseleave)="highlight(null)"
+                  (focus)="highlight(row)"
+                  (blur)="highlight(null)"
+                >
+                  <ng-container *ngTemplateOutlet="holding; context: { $implicit: row }" />
+                </a>
+              } @else {
+                <div
+                  class="holding"
+                  [class.lit]="lit(row)"
+                  (mouseenter)="highlight(row)"
+                  (mouseleave)="highlight(null)"
+                >
+                  <ng-container *ngTemplateOutlet="holding; context: { $implicit: row }" />
+                </div>
+              }
+            }
+          }
+        </div>
+
+        <ng-template #holding let-row>
+          @if (row.kind === 'mas') {
+            <img class="token-icon" src="assets/tokens/massa-token.png" alt="" />
+          } @else {
+            <app-project-logo class="token-icon" [url]="row.logoUrl" [symbol]="row.symbol" />
+          }
+          <span class="holding-names">
+            <span class="holding-title">
+              <strong>{{ row.name }}</strong>
+              @if (row.imported) {
+                <span
+                  class="imported-badge"
+                  title="An existing contract, imported by its owner: the Launchpad didn't write or check its code"
+                  >Imported</span
+                >
+              }
+            </span>
+            <span class="muted">
+              @if (row.usd !== null) {
+                <span class="usd" [style.color]="rowColor(row)">{{ formatUsd(row.usd) }}</span>
+              } @else if (pricing()) {
+                <span class="skeleton" style="width: 56px"></span>
+              } @else {
+                No price
+              }
+              @if (row.hidden) {
+                · hidden from the lists
+              }
+            </span>
+          </span>
+          <span class="holding-amount">
+            <span class="amount"
+              >{{ formatBalance(row.balance, row.decimals) }} {{ row.symbol }}</span
+            >
+            @if (rowShare(row); as share) {
+              <span class="muted share">{{ share }}</span>
+            }
+          </span>
+        </ng-template>
+
+        @if (holdings() !== null) {
+          <div class="balance-notes">
+            @if (holdings()!.length === 1) {
+              <p class="hint">
+                You don't hold tokens launched on RustCore yet:
+                <a routerLink="/tokens">explore tokens</a> or
+                <a routerLink="/launch">fair launches</a>.
+              </p>
+            }
+            <p class="hint">
+              The tokens of RustCore's registry, launched or imported, and the Fair launch
+              memecoins, read from the chain. Values in USD from Dusa's pools — a memecoin still on
+              its curve at the curve's price. The ring and the shares count only what has a value.
+            </p>
+          </div>
+        }
+      </div>
+    } @else if (tab() === 'presales') {
       @if (presales() === null) {
         <div class="card row"><span class="skeleton" style="width: 50%"></span></div>
       } @else if (presales()!.length === 0) {

@@ -69,6 +69,7 @@ four principles:
 | 💱 **Trade on Dusa** | Your token's pools on Dusa, Massa's exchange, with their price; create a pool and add liquidity from the token's page. |
 | 🚀 **Run a presale** | Sell your token for MAS with a soft and hard cap, optionally to a whitelist first and with vesting for the tokens. Success: contributors claim their tokens. Failure: they take their MAS back. Nobody can touch the MAS in between. |
 | 📊 **Tokenomics** | Show how your token's supply is split — team, liquidity, community… — as a chart on its page, with the live balance of each address you name. Declared at launch or anytime later; checked to add up to the supply. |
+| 👛 **My dashboard** | Your MAS and every token of RustCore you hold — launched, imported (marked) or a Fair launch memecoin — valued with prices from Dusa, with a ring of how your total splits; your NFTs; then your launches and imports, listings and presales. |
 | ✏️ **Edit & download** | Change your project's description, logo and links anytime, and download the original contract code as a zip. |
 | 🎢 **Fair launch** | A memecoin in one transaction, no capital needed: 1 B tokens, no owner. 800 M sell on a bonding curve whose price rises with each buy; when it sells out (at the earliest a set time after its launch, 24 h on mainnet), the contract lists the token on Dusa by itself with the last 200 M tokens and the MAS raised, and locks that liquidity for good. Each launch has a live price chart, its trades and its top holders, all read from the chain. How it works: [docs/FAIR_LAUNCH.md](docs/FAIR_LAUNCH.md). |
 | 🔒 **Mutable or immutable** | Choose at launch whether you can ever upgrade your contract's code. Immutable means nobody — you included — can change it. |
@@ -90,8 +91,8 @@ four principles:
    `rustcore.massa` through any DeWeb gateway or [Massa Station](https://station.massa.net/) —
    then click **Connect wallet** and pick your wallet.
 4. **Create** a token or a collection from the menu, or browse **Tokens**, **Collections**,
-   **Marketplace** and **Presales**. Your launches, NFTs and contributions are under
-   **My dashboard**.
+   **Marketplace** and **Presales**. Your token balances, NFTs, launches and contributions are
+   under **My dashboard**.
 
 RustCore is hosted on [DeWeb](https://docs.massa.net/docs/deweb/home), Massa's
 decentralized web: its files are stored on-chain, so there is no RustCore web server to take
