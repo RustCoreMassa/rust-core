@@ -111,7 +111,9 @@ and the storage your transaction uses (shown before you sign, the unused part re
 On top of the fee, a launch pays the storage of its new contract (about 4–5 MAS). The values
 live in the Launchpad contract (its `config`, readable by anyone) and may change; each
 operation shows its cost before you sign, and a change never reaches presales or listings
-already created.
+already created. The launch and import fees have no cap in the contract: they follow the price
+of MAS, and every change is announced publicly first. A transaction can never take more MAS
+than your wallet showed you.
 
 **Fair launch** (in the Fair Launch contract's config, readable by anyone): 50 MAS to launch
 a memecoin (less the holder discount below), 1% of every buy and sell on the curve, and 2% of
@@ -266,8 +268,6 @@ the links. Pin your files so they stay online.
 - [x] Dusa: a token's pools and price on its page; create a pool and add liquidity (v1.7.0)
 - [x] Presale tokens go back to their owner in a separate step: a token's code can no longer
       lock refunds (v1.8.0)
-- [ ] Presale liquidity on Dusa, added and locked by the Launchpad
-- [ ] Token payments on the marketplace
 - [x] An indexer for very large collections, and a [public API](#public-api)
 - [ ] Independent security audit
 - [x] RustCore Wallet connection

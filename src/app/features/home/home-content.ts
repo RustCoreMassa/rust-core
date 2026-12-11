@@ -230,7 +230,6 @@ export const ROADMAP: readonly RoadmapTrack[] = [
     items: [
       done('Presale whitelist & vesting (contract v1.8.0)'),
       done('Contract v1.8.0 on mainnet'),
-      next('Token payments on the marketplace'),
       done('Connection with RustCore Wallet'),
       next('Independent security audit'),
     ],

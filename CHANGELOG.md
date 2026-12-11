@@ -9,6 +9,14 @@ Launchpad contract version it works with.
 
 ## [Unreleased]
 
+### Changed
+
+- Roadmap: "Token payments on the marketplace" is dropped (the marketplace stays in MAS), and so is
+  "Presale liquidity on Dusa, added and locked by the Launchpad" (each token's owner adds liquidity
+  from the token page).
+- README: the launch and import fees have no cap in the contract; they follow the price of MAS
+  and every change is announced publicly first.
+
 ## [1.10.2] — 2026-11-27
 
 Works with the Launchpad contract **v1.8.0** and the Fair Launch contract **v1.0.0**, both live on
