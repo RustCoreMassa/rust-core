@@ -183,29 +183,25 @@
           <a class="btn btn-ghost btn-sm" routerLink="/collections">Explore collections</a>
         </div>
       } @else {
-        <p class="muted count">{{ nftCount() }} NFTs in {{ nfts()!.length }} collections</p>
-        <div class="list">
-          @for (entry of nfts(); track entry.project.id) {
-            <a class="card row" [routerLink]="['/collections', entry.project.address]">
-              <app-project-logo
-                [url]="entry.project.info.logoUrl"
-                [symbol]="entry.project.symbol"
-              />
-              <div class="names">
-                <strong>{{ entry.project.name }}</strong>
-                <span class="muted">
-                  {{ entry.ids.length }} NFT{{ entry.ids.length === 1 ? '' : 's' }}:
-                  @for (id of entry.ids.slice(0, 8); track id; let last = $last) {
-                    #{{ id }}{{ last ? '' : ', ' }}
-                  }
-                  @if (entry.ids.length > 8) {
-                    …
-                  }
-                </span>
-              </div>
-            </a>
+        <p class="muted count">
+          {{ nftCount() }} NFT{{ nftCount() === 1 ? '' : 's' }} in {{ nfts()!.length }} collection{{
+            nfts()!.length === 1 ? '' : 's'
+          }}
+        </p>
+        <div class="cards nft-cards">
+          @for (nft of shownNfts(); track nft.project.address + '/' + nft.id) {
+            <app-owned-nft-card
+              [collection]="nft.project.address"
+              [tokenId]="nft.id"
+              [collectionName]="nft.project.name"
+            />
           }
         </div>
+        @if (shownNfts().length < ownedNfts().length) {
+          <div class="more">
+            <button class="btn btn-ghost" type="button" (click)="moreNfts()">Show more</button>
+          </div>
+        }
         @if (nftsSource()?.kind === 'chain') {
           <p class="hint">
             Collections without an owner index (some imported ones) can't be listed here.
@@ -228,8 +224,19 @@
       }
     } @else {
       @if (list() === null) {
-        @for (row of [1, 2]; track row) {
-          <div class="card row"><span class="skeleton" style="width: 50%"></span></div>
+        @if (tab() === 'collections') {
+          <div class="cards collection-cards" aria-busy="true">
+            @for (n of [1, 2, 3]; track n) {
+              <div class="card placeholder">
+                <span class="skeleton fill"></span>
+                <span class="skeleton" style="width: 60%"></span>
+              </div>
+            }
+          </div>
+        } @else {
+          @for (row of [1, 2]; track row) {
+            <div class="card row"><span class="skeleton" style="width: 50%"></span></div>
+          }
         }
       } @else if (list()!.length === 0) {
         <div class="card empty">
@@ -242,6 +249,12 @@
               Import a {{ noun() }}
             </button>
           </div>
+        </div>
+      } @else if (tab() === 'collections') {
+        <div class="cards collection-cards">
+          @for (item of list(); track item.project.id) {
+            <app-collection-card [project]="item.project" [stillOwner]="item.stillOwner" />
+          }
         </div>
       } @else {
         <div class="list">

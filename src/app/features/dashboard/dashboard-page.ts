@@ -38,7 +38,9 @@ import { WalletStore } from '../../core/wallet/wallet-store';
 import { ConnectWalletDialog } from '../../layout/connect-wallet-dialog/connect-wallet-dialog';
 import { ProjectBadges } from '../../shared/ui/project-badges/project-badges';
 import { ProjectLogo } from '../../shared/ui/project-logo/project-logo';
+import { CollectionCard } from './collection-card';
 import { ImportDialog } from './import-dialog';
+import { OwnedNftCard } from './owned-nft-card';
 
 type Tab = 'tokens' | 'collections' | 'nfts' | 'listings' | 'presales';
 
@@ -68,6 +70,9 @@ interface MyNfts {
   ids: bigint[];
 }
 
+/** NFT cards shown at first, and added by each "Show more". */
+const NFT_STEP = 24;
+
 /** The connected wallet's launches, imports and NFTs. */
 @Component({
   selector: 'app-dashboard-page',
@@ -78,6 +83,8 @@ interface MyNfts {
     ProjectBadges,
     ImportDialog,
     ConnectWalletDialog,
+    OwnedNftCard,
+    CollectionCard,
     MasPipe,
   ],
   templateUrl: './dashboard-page.html',
@@ -101,6 +108,12 @@ export class DashboardPage {
   /** null while loading. */
   protected readonly nfts = signal<MyNfts[] | null>(null);
   protected readonly nftsScanned = signal(0);
+  /** Every NFT held, one card each: collection by collection, lowest id first. */
+  protected readonly ownedNfts = computed(() =>
+    (this.nfts() ?? []).flatMap(({ project, ids }) => ids.map((id) => ({ project, id }))),
+  );
+  protected readonly nftsShown = signal(NFT_STEP);
+  protected readonly shownNfts = computed(() => this.ownedNfts().slice(0, this.nftsShown()));
   /** Where the NFT list came from; null while loading. */
   protected readonly nftsSource = signal<ItemsSource | null>(null);
   /** null while loading. */
@@ -138,6 +151,7 @@ export class DashboardPage {
         this.run++;
         this.mine.set([null, null]);
         this.nfts.set(null);
+        this.nftsShown.set(NFT_STEP);
         this.presales.set(null);
         this.listings.set(null);
         if (address && deployed) {
@@ -156,6 +170,10 @@ export class DashboardPage {
       if (tab === 'presales' && address && this.launchpad.address())
         untracked(() => this.presales() === null && void this.loadPresales(address, this.run));
     });
+  }
+
+  protected moreNfts(): void {
+    this.nftsShown.update((n) => n + NFT_STEP);
   }
 
   protected phase(p: Presale): string {

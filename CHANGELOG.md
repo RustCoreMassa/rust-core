@@ -18,6 +18,10 @@ Launchpad contract version it works with.
   projects are missing from it. Slow reads stay API first, the chain as their fallback: large
   collections, /marketplace, an NFT's older sales and My NFTs. Checks before a transaction
   (import, presale creation) stay on the chain only.
+- My dashboard: My NFTs shows a card per NFT — its image on top, then its name, its collection
+  and the start of its description (24 at a time, "Show more" for the rest) — and Collections a
+  card per collection: its banner on top (its logo when it has none), then its name, the start of
+  its description, its badges and whether you still own it.
 - Roadmap: "Token payments on the marketplace" is dropped (the marketplace stays in MAS), and so is
   "Presale liquidity on Dusa, added and locked by the Launchpad" (each token's owner adds liquidity
   from the token page).
