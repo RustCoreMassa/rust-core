@@ -66,6 +66,12 @@ Launchpad contract version it works with.
 
 ### Security
 
+- **RC-Token v2**, the token template of new launches and of Fair launch memecoins: every address
+  a call names — recipient, owner, spender — must be a valid address. v1 took any text, the empty
+  address too, and the standard's allowance key could then be shared by two different allowances
+  (audit 2026-11-05 #6). Tokens already launched keep their code. Its source ships for "Download
+  original code" like v1's. The app launches only from v2: on a Launchpad still holding v1,
+  token launches and Fair launches wait until the admin uploads v2 (Admin → Templates).
 - Angular 22.2.7 (CLI and build 22.2.8), and patched dependencies from `npm audit fix`: no
   high-severity advisory is left (there were 6, all in build and test tools, and in
   `follow-redirects`, which the app's bundle doesn't use; finding #12 of the 2026-11-05 audit),

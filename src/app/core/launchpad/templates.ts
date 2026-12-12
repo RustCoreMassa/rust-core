@@ -7,7 +7,12 @@ import { KIND_COLLECTION, ProjectKind, hex } from './records';
  * A new template version = a new snapshot folder + its hash here + setTemplate.
  */
 export const KNOWN_TEMPLATES: Record<ProjectKind, Record<number, string>> = {
-  0: { 1: 'c7fdc5f3a86abebc7b9c21baf2d2f7626013b58fb24e15467cfd120b6c726878' },
+  0: {
+    // v1: took any address, the empty one too, which two allowances could then share (audit of
+    // 2026-11-05, #6) — no new launches.
+    1: 'c7fdc5f3a86abebc7b9c21baf2d2f7626013b58fb24e15467cfd120b6c726878',
+    2: '8ba205be5ded089ac1eb9f33062bb0034b0e3b0e83189c2ef0d15209a6efec34',
+  },
   1: {
     // v1: anyone could take NFTs right after their mint (audit of 2026-10-11) — no new launches.
     1: '3b82684ba328e7757d49074c5ead45fab4a50ce7a096496b8ed54e7490128238',

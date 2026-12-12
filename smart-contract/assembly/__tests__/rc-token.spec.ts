@@ -1,5 +1,6 @@
 import { Args, bytesToString, bytesToU256, u256ToBytes } from '@massalabs/as-types';
 import {
+  Address,
   changeCallStack,
   mockAdminContext,
   resetStorage,
@@ -7,9 +8,17 @@ import {
 } from '@massalabs/massa-as-sdk';
 import { u256 } from 'as-bignum/assembly';
 import {
+  _approve,
+  _setBalance,
+} from '@massalabs/sc-standards/assembly/contracts/MRC20/MRC20-internals';
+import {
+  allowance,
   balanceOf,
   burn,
+  burnFrom,
   constructor,
+  decreaseAllowance,
+  increaseAllowance,
   decimals,
   isOwner,
   mint,
@@ -21,6 +30,7 @@ import {
   templateInfo,
   totalSupply,
   transfer,
+  transferFrom,
   upgrade,
 } from '../contracts/rc-token';
 
@@ -101,7 +111,7 @@ describe('RC-Token constructor', () => {
     deployDefault(false, true, true);
     const info = new Args(templateInfo([]));
     expect(info.nextString().unwrap()).toBe('RC-Token');
-    expect(info.nextString().unwrap()).toBe('1.0.0');
+    expect(info.nextString().unwrap()).toBe('2.0.0');
     expect(info.nextBool().unwrap()).toBe(false); // mintable
     expect(info.nextU256().unwrap()).toBe(SUPPLY); // max supply
     expect(info.nextBool().unwrap()).toBe(true); // burnable
@@ -148,6 +158,78 @@ describe('RC-Token transfers (standard MRC20)', () => {
     transfer(mintArgs(ALICE, 250));
     expect(balance(ALICE)).toBe(u256.fromU64(250));
     expect(balance(OWNER)).toBe(u256.fromU64(999_750));
+  });
+});
+
+function allowed(owner: string, spender: string): u256 {
+  return bytesToU256(allowance(new Args().add(owner).add(spender).serialize()));
+}
+
+function fromArgs(owner: string, to: string, amount: u64): StaticArray<u8> {
+  return new Args().add(owner).add(to).add(u256.fromU64(amount)).serialize();
+}
+
+describe('RC-Token v2: valid addresses only (audit 2026-11-05 #6)', () => {
+  test('allowances and transferFrom work between valid addresses', () => {
+    deployDefault(false, false, false);
+    callAs(OWNER);
+    increaseAllowance(mintArgs(ALICE, 100));
+    decreaseAllowance(mintArgs(ALICE, 10));
+    expect(allowed(OWNER, ALICE)).toBe(u256.fromU64(90));
+    callAs(ALICE);
+    transferFrom(fromArgs(OWNER, BOB, 60));
+    expect(balance(BOB)).toBe(u256.fromU64(60));
+    expect(allowed(OWNER, ALICE)).toBe(u256.fromU64(30));
+  });
+
+  throws('a transfer to the empty address', () => {
+    deployDefault(false, false, false);
+    callAs(OWNER);
+    transfer(mintArgs('', 1));
+  });
+
+  throws('a transfer to something that is not an address', () => {
+    deployDefault(false, false, false);
+    callAs(OWNER);
+    transfer(mintArgs('not-an-address', 1));
+  });
+
+  throws('an allowance to the empty address', () => {
+    deployDefault(false, false, false);
+    callAs(ALICE);
+    increaseAllowance(mintArgs('', 1_000));
+  });
+
+  throws('lowering an allowance of the empty address', () => {
+    deployDefault(false, false, false);
+    callAs(ALICE);
+    decreaseAllowance(mintArgs('', 1));
+  });
+
+  throws('transferFrom to the empty address', () => {
+    deployDefault(false, false, false);
+    callAs(OWNER);
+    increaseAllowance(mintArgs(ALICE, 100));
+    callAs(ALICE);
+    transferFrom(fromArgs(OWNER, '', 1));
+  });
+
+  throws('tokens held by the empty address, taken with transferFrom', () => {
+    // Under v1 anyone could send tokens to '' and the address that "allowed" '' could take
+    // them back out: the allowance key of (ALICE, '') is the one of ('', ALICE).
+    deployDefault(false, false, false);
+    _setBalance(new Address(''), u256.fromU64(500));
+    _approve(new Address(ALICE), new Address(''), u256.fromU64(500)); // as v1 let it be made
+    callAs(ALICE);
+    transferFrom(fromArgs('', ALICE, 500));
+  });
+
+  throws('burnFrom on the empty address', () => {
+    deployDefault(false, true, false);
+    _setBalance(new Address(''), u256.fromU64(500));
+    _approve(new Address(ALICE), new Address(''), u256.fromU64(500));
+    callAs(ALICE);
+    burnFrom(new Args().add('').add(u256.fromU64(1)).serialize());
   });
 });
 
