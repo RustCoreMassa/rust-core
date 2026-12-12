@@ -19,6 +19,15 @@ export interface Milestone {
 /** Newest first. */
 export const MILESTONES: readonly Milestone[] = [
   {
+    date: 'Dec 2026',
+    product: 'RustCore',
+    title: 'RustCore 1.11 — My Balance',
+    text:
+      'My dashboard opens on My Balance: your MAS and every RustCore token you hold, valued from ' +
+      'Dusa’s pools, with a ring of how it splits. When the chain doesn’t answer, pages read the ' +
+      'RustCore API instead and say so. New launches get RC-Token v2, a safer token template.',
+  },
+  {
     date: 'Nov 2026',
     product: 'Wallet',
     title: 'RustCore Wallet on Firefox Add-ons',
@@ -221,6 +230,7 @@ export const ROADMAP: readonly RoadmapTrack[] = [
       done('Liquidity on Dusa from the token page'),
       done('RustCore: one app, a new look (1.9)'),
       done('Explorer links on every address (1.10)'),
+      done('My Balance, with prices from Dusa (1.11)'),
     ],
   },
   {

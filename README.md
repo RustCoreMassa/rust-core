@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.10.2" src="https://img.shields.io/badge/version-1.10.2-brightgreen" />
+  <img alt="Version 1.11.0" src="https://img.shields.io/badge/version-1.11.0-brightgreen" />
   <img alt="Network: Massa" src="https://img.shields.io/badge/network-Massa-red" />
   <img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-blue" />
 </p>
@@ -48,7 +48,7 @@ four principles:
   The Launchpad's own code can only change after a **72-hour public delay**, and its admin can
   never touch presale funds — only the fees collected.
 
-> **Version 1.10.2** ([what's new](CHANGELOG.md)). The Launchpad contract **v1.8.0** is live
+> **Version 1.11.0** ([what's new](CHANGELOG.md)). The Launchpad contract **v1.8.0** is live
 > on Massa **mainnet** at `AS1LbJFfhZpq8DehV7Uw5XQxCyfXtwgUUoiZSTsHcyhEGB7RPWyP`, upgraded in
 > place (v1.0.0 → v1.3.1 on 2026-10-17, → v1.4.0 on 2026-10-27, → v1.8.0 with presale
 > whitelists, vesting and presale tokens taken back by their owner on 2026-11-08), each time
@@ -56,7 +56,8 @@ four principles:
 > small amounts. New in 1.10: **Fair Launch**, memecoins on a bonding curve that list themselves
 > on Dusa, with a contract of its own: v1.0.0 at
 > `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (no upgrade function, not audited yet
-> either).
+> either). New in 1.11: **My Balance** on My dashboard, with prices from Dusa, and the RustCore
+> API as a fallback whenever the chain doesn't answer.
 
 ## What you can do
 

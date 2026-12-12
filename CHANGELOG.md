@@ -9,6 +9,14 @@ Launchpad contract version it works with.
 
 ## [Unreleased]
 
+## [1.11.0] — 2026-12-12
+
+Works with the Launchpad contract **v1.8.0** and the Fair Launch contract **v1.0.0**, both live on
+mainnet, unchanged. New token template **RC-Token v2** (audit 2026-11-05 #6): its admin uploads it
+on each Launchpad (Admin → Templates), and until then the app keeps token launches and Fair
+launches waiting there. The RustCore API 1.3.0 serves what the app falls back on. Fixes from the
+2026-11-05 audit: findings #3, #6, #10, #12 and #13.
+
 ### Added
 
 - My dashboard: a **My Balance** tab, in the style of a wallet — your MAS,
@@ -554,6 +562,7 @@ raised, marketplace 1% of each sale. Not independently audited yet.
   one-step admin transfer, and upgrade storage paid from escrow. The app launches only from
   templates whose source it ships, checked by hash.
 
+[1.11.0]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.11.0
 [1.10.2]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.10.2
 [1.10.1]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.10.1
 [1.10.0]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.10.0
