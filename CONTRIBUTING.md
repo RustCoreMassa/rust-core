@@ -188,4 +188,5 @@ vm-mock has limits (no storage costs; coins sent aren't credited to the contract
 
 Unit tests can't see problems that only exist in the bundled output, so after
 `npm run build` run `npm run smoke`: it loads the production build in a simulated browser and
-checks the app renders. The release workflow runs all of it before publishing anything.
+checks the app renders. The CI workflow runs all of it on every pull request, and the release
+workflow again before publishing anything.

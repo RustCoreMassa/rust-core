@@ -76,6 +76,14 @@ Actions. It builds from exactly the tagged commit, in public, and:
   `fair-launch.wasm`) as
   `rust-core-contracts-vX.Y.Z.zip` with `SHA256SUMS-contracts`.
 
+All the checks, tests and builds run in a `build` job whose token can only read: no npm
+dependency or script ever runs next to a token that can write. A separate `publish` job gets only
+the packaged files (checked against the digest the build job recorded), with no checkout and no
+npm, and is the only one allowed to create the release.
+
+Every pull request, and every push to `master`, runs the same tests and builds in the
+[CI workflow](../.github/workflows/ci.yml), which publishes nothing.
+
 A version bump without a tag publishes nothing. A release never deploys a contract: deploys and
 upgrades are separate, deliberate steps (below).
 

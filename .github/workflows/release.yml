@@ -10,9 +10,15 @@
 #
 # A release never deploys a contract: deploys and upgrades are separate steps.
 #
-# Only first-party actions are used (actions/checkout, actions/setup-node) plus
-# the GitHub CLI preinstalled on the runner — nothing third-party touches the
-# build of an app that moves people's funds.
+# Two jobs (audit 2026-11-05 #3): `build` checks, tests, builds and packages with a
+# read-only token, so no npm dependency or script ever runs next to a token that can
+# write; `publish` gets only the packaged files — no checkout, no npm — and is the only
+# job allowed to create the release.
+#
+# Only first-party actions are used (actions/checkout, actions/setup-node,
+# actions/upload-artifact, actions/download-artifact), pinned by commit, plus the
+# GitHub CLI preinstalled on the runner — nothing third-party touches the build of an
+# app that moves people's funds.
 
 name: Release
 
@@ -22,16 +28,19 @@ on:
       - 'v*.*.*'
 
 permissions:
-  contents: write # create the release and upload its files
+  contents: read # each job asks for no more; only `publish` may write
 
 concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
+    name: Check, test and package
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     env:
       TAG: ${{ github.ref_name }}
 
@@ -173,13 +182,49 @@ jobs:
           echo "CONTRACTS_ZIP=$CONTRACTS_ZIP" >> "$GITHUB_ENV"
           cat SHA256SUMS-contracts
 
-      - name: Publish the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Finish the release notes
         run: |
           printf '\n---\n\nLaunchpad contract: v%s (check it on-chain with `npm run verify`, see docs/RELEASING.md).\n' \
             "$CONTRACT_VERSION" >> release-notes.md
-          gh release create "$TAG" "$WEB_ZIP" SHA256SUMS "$CONTRACTS_ZIP" SHA256SUMS-contracts \
+
+      - name: Hand the files to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, pinned by commit
+        with:
+          name: release-files
+          path: |
+            ${{ env.WEB_ZIP }}
+            SHA256SUMS
+            ${{ env.CONTRACTS_ZIP }}
+            SHA256SUMS-contracts
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release and upload its files
+    env:
+      TAG: ${{ github.ref_name }}
+
+    steps:
+      - name: Get the packaged files
+        # Checked against the digest the build job recorded (fails on a mismatch).
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, pinned by commit
+        with:
+          name: release-files
+          path: release
+
+      - name: Publish the GitHub Release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "rust-core-$TAG.zip" SHA256SUMS "rust-core-contracts-$TAG.zip" SHA256SUMS-contracts \
+            --repo "$GITHUB_REPOSITORY" \
             --title "RustCore $TAG" \
             --notes-file release-notes.md \
             --verify-tag
