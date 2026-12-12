@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { HolderDiscountStore } from '../../core/launchpad/holder-discount';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
 import { LaunchpadConfig } from '../../core/launchpad/records';
 import { NetworkStore } from '../../core/network/network-store';
@@ -199,6 +200,7 @@ import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
 })
 export class FeesSection {
   protected readonly launchpad = inject(LaunchpadReader);
+  private readonly api = inject(IndexerApi);
   protected readonly networks = inject(NetworkStore);
   private readonly discount = inject(HolderDiscountStore);
 
@@ -270,9 +272,22 @@ export class FeesSection {
     this.config.set(undefined);
     this.version.set(null);
     if (!address) return;
+    const settings = () => this.api.launchpadSettings();
     const [config, version] = await Promise.all([
-      this.launchpad.config().catch(() => null),
-      this.launchpad.version().catch(() => null),
+      this.api
+        .or(
+          'fees',
+          () => this.launchpad.config(),
+          async () => (await settings()).config,
+        )
+        .catch(() => null),
+      this.api
+        .or(
+          'version',
+          () => this.launchpad.version(),
+          async () => (await settings()).version,
+        )
+        .catch(() => null),
     ]);
     if (run !== this.run) return;
     this.config.set(config);

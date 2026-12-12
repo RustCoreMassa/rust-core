@@ -9,6 +9,7 @@ import {
   untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { CollectionReader, CollectionState } from '../../core/launchpad/collection-reader';
 import { metadataStability } from '../../core/launchpad/metadata-stability';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
@@ -249,6 +250,7 @@ export class NftPage {
   private readonly launchpad = inject(LaunchpadReader);
   private readonly registry = inject(Registry);
   private readonly collections = inject(CollectionReader);
+  private readonly api = inject(IndexerApi);
   private readonly loader = inject(NftMetadataLoader);
   private readonly networks = inject(NetworkStore);
   protected readonly wallet = inject(WalletStore);
@@ -320,8 +322,12 @@ export class NftPage {
       if (run !== this.run) return;
       this.owner.set(owner);
       if (!owner) return;
-      void this.collections
-        .state(address)
+      void this.api
+        .or(
+          'collection',
+          () => this.collections.state(address),
+          () => this.api.collectionContract(address),
+        )
         .then((state) => run === this.run && this.state.set(state))
         .catch(() => undefined);
       const uri = await this.collections.uri(address, id);

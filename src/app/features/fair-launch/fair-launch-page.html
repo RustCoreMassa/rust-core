@@ -10,6 +10,9 @@
     </div>
   } @else {
     @let l = launch()!;
+    @if (fromApi(); as from) {
+      <app-api-note [syncedAt]="from.syncedAt" (retry)="retry()" />
+    }
     <div class="layout">
       <div class="main">
         <div class="card head">

@@ -445,6 +445,313 @@ describe('IndexerApi', () => {
     });
   });
 
+  describe('what the app falls back on', () => {
+    const TOKEN = 'AS1cd1fwoRxaCBUsXfMbiBu3LbqN4VrpXtk3Nfqd7a8qAqzqnLXv';
+    const presaleJson = {
+      id: 3,
+      tokenId: 7,
+      token: TOKEN,
+      creator: OWNER,
+      tokensForSale: '1000000000000',
+      rate: '1000000',
+      softCap: '1000000000',
+      hardCap: '2000000000',
+      minBuy: '100000000',
+      maxBuy: '2000000000',
+      start: '2026-11-04T10:00:00Z',
+      end: '2026-11-05T10:00:00Z',
+      raised: '2000000000',
+      contributors: 1,
+      status: 'success',
+      withdrawn: false,
+      feeBps: 200,
+      whitelist: true,
+      publicFrom: null,
+      whitelisted: 2,
+      vestFirstBps: 2500,
+      vestCycleMs: 86_400_000,
+      vestCycleBps: 2500,
+      finalizedAt: '2026-11-04T12:00:00Z',
+      reclaimable: '500',
+    };
+    const walletJson = {
+      presaleId: 3,
+      address: OWNER,
+      contribution: '2000000000',
+      claimed: '500000000000',
+      whitelisted: true,
+    };
+
+    it('maps a presale onto the chain’s record, “none” times to 0', async () => {
+      const { api } = setup(() => json(presaleJson));
+      const { presale, reclaimable } = await api.presale(3n);
+      expect(presale).toMatchObject({
+        id: 3n,
+        tokenId: 7n,
+        status: 1,
+        start: Date.parse('2026-11-04T10:00:00Z'),
+        publicFrom: 0,
+        finalizedAt: Date.parse('2026-11-04T12:00:00Z'),
+        vestFirstBps: 2500,
+        hardCap: 2_000_000_000n,
+      });
+      expect(reclaimable).toBe(500n);
+    });
+
+    it('reads a wallet’s share of a presale and the presales it has MAS in', async () => {
+      const { api, asked } = setup((url) =>
+        url.pathname.endsWith(`/wallets/${OWNER}`)
+          ? json(walletJson)
+          : json({ items: [{ presale: presaleJson, wallet: walletJson }], nextCursor: null }),
+      );
+      expect(await api.presaleWallet(3n, OWNER)).toEqual({
+        contribution: 2_000_000_000n,
+        claimed: 500_000_000_000n,
+        whitelisted: true,
+      });
+      const [mine] = await api.contributions(OWNER);
+      expect(mine.presale.id).toBe(3n);
+      expect(mine.contribution).toBe(2_000_000_000n);
+      expect(asked.map((u) => u.pathname)).toEqual([
+        `/api/v1/presales/3/wallets/${OWNER}`,
+        `/api/v1/owners/${OWNER}/presales`,
+      ]);
+    });
+
+    it('reads a token’s contract, its holders and the tokens an address holds', async () => {
+      const { api } = setup((url) => {
+        if (url.pathname.endsWith('/holders'))
+          return json({
+            items: [{ token: TOKEN, holder: OWNER, balance: '6592016136026920' }],
+            nextCursor: null,
+          });
+        if (url.pathname.startsWith('/api/v1/owners/'))
+          return json({
+            items: [{ token: TOKEN, holder: OWNER, balance: '42' }],
+            nextCursor: null,
+          });
+        return json({
+          address: TOKEN,
+          totalSupply: '1000000000000000000',
+          owner: OWNER,
+          template: {
+            name: 'RC-Token',
+            version: '1',
+            mintable: true,
+            maxSupply: '2000000000000000000',
+            burnable: false,
+            mutable: false,
+          },
+          codeHash: 'ab'.repeat(32),
+          holders: 1,
+        });
+      });
+      expect(await api.token(TOKEN)).toEqual({
+        totalSupply: 10n ** 18n,
+        owner: OWNER,
+        template: {
+          template: 'RC-Token',
+          version: '1',
+          mintable: true,
+          maxSupply: 2n * 10n ** 18n,
+          burnable: false,
+          mutable: false,
+        },
+        codeHash: 'ab'.repeat(32),
+      });
+      expect(await api.tokenHolders(TOKEN)).toEqual([
+        { address: OWNER, balance: 6_592_016_136_026_920n },
+      ]);
+      expect(await api.ownerTokens(OWNER)).toEqual(new Map([[TOKEN, 42n]]));
+    });
+
+    it('gives null tokenomics when the owner declared none, as the chain does', async () => {
+      const none = setup(() => json({ updatedAt: null, allocations: [] }));
+      expect(await none.api.tokenomics(TOKEN)).toBeNull();
+      TestBed.resetTestingModule();
+      const some = setup(() =>
+        json({
+          updatedAt: '2026-11-04T10:00:00Z',
+          allocations: [{ purpose: 'Team', amount: '5', description: '', holder: OWNER }],
+        }),
+      );
+      expect(await some.api.tokenomics(TOKEN)).toEqual({
+        allocations: [{ purpose: 'Team', amount: 5n, description: '', holder: OWNER }],
+        updatedAt: Date.parse('2026-11-04T10:00:00Z'),
+      });
+    });
+
+    it('maps a collection’s contract onto the chain’s state', async () => {
+      const { api } = setup(() =>
+        json({
+          owner: OWNER,
+          mutable: false,
+          codeHash: 'cd'.repeat(32),
+          mint: {
+            maxSupply: '1000',
+            minted: '3',
+            totalSupply: '3',
+            mintPrice: '700000000000',
+            maxPerWallet: 5,
+            publicMint: true,
+            baseUri: 'ipfs://base/',
+            frozen: true,
+          },
+        }),
+      );
+      expect(await api.collectionContract(COLLECTION)).toEqual({
+        owner: OWNER,
+        mutable: false,
+        codeHash: 'cd'.repeat(32),
+        mint: {
+          maxSupply: 1000n,
+          minted: 3n,
+          totalSupply: 3n,
+          mintPrice: 700_000_000_000n,
+          maxPerWallet: 5,
+          publicMint: true,
+          baseURI: 'ipfs://base/',
+          frozen: true,
+        },
+      });
+    });
+
+    it('maps the Launchpad’s settings', async () => {
+      const { api } = setup(() =>
+        json({
+          address: NETWORKS.mainnet.launchpadAddress,
+          version: '1.8.0',
+          tokenFee: '100000000000',
+          collectionFee: '200000000000',
+          importFee: '50000000000',
+          presaleFeeBps: 200,
+          deployDeposit: '100000000',
+          paused: false,
+          marketFeeBps: 100,
+          holderDiscount: { collection: COLLECTION, bps: 3000 },
+          pendingUpgrade: { codeHash: '0a0b', executableAt: '2026-11-07T22:20:25Z' },
+        }),
+      );
+      expect(await api.launchpadSettings()).toEqual({
+        version: '1.8.0',
+        config: {
+          tokenFee: 100_000_000_000n,
+          collectionFee: 200_000_000_000n,
+          importFee: 50_000_000_000n,
+          presaleFeeBps: 200,
+          deployDeposit: 100_000_000n,
+          paused: false,
+          marketFeeBps: 100,
+        },
+        holderDiscount: { collection: COLLECTION, bps: 3000 },
+        pendingUpgrade: {
+          codeHash: new Uint8Array([10, 11]),
+          executableAt: Date.parse('2026-11-07T22:20:25Z'),
+        },
+      });
+    });
+
+    it('reads a launch without hidden characters, and its trades from an index', async () => {
+      const trade = (index: number) => ({
+        index,
+        time: '2026-11-17T10:00:00Z',
+        trader: OWNER,
+        isBuy: index % 2 === 0,
+        mas: '1000',
+        tokens: '2000',
+        sold: String(2000 * (index + 1)),
+        masIn: String(1000 * (index + 1)),
+        opId: `O${index}`,
+      });
+      const { api } = setup((url) =>
+        url.pathname.endsWith('/trades')
+          ? json({ items: [0, 1, 2].map(trade), nextCursor: null })
+          : json({
+              id: 2,
+              token: TOKEN,
+              creator: OWNER,
+              createdAt: '2026-11-17T09:00:00Z',
+              name: 'Core​ Claw',
+              symbol: 'CCM',
+              templateVersion: 1,
+              templateHash: 'ff00',
+              virtualMas: '1',
+              targetMas: '2',
+              tradeFeeBps: 100,
+              graduationFeeBps: 200,
+              sold: '3',
+              masIn: '4',
+              state: 'trading',
+              autoFee: '5',
+              pair: '',
+              binStep: 0,
+              graduatedAt: null,
+              info: {
+                description: '',
+                logoUrl: '',
+                bannerUrl: '',
+                website: '',
+                twitter: '',
+                telegram: '',
+                discord: '',
+              },
+              trades: 3,
+              sellOutFrom: '2026-11-18T09:00:00Z',
+            }),
+      );
+      expect(await api.fairLaunch(2n)).toMatchObject({
+        id: 2n,
+        name: 'Core Claw',
+        state: 0,
+        graduatedAt: 0,
+        hidden: false,
+        templateHash: new Uint8Array([255, 0]),
+        trades: 3n,
+      });
+      const trades = await api.fairTrades(2n, 1n);
+      expect(trades.map((t) => t.opId)).toEqual(['O1', 'O2']);
+      expect(trades[0]).toEqual({
+        time: Date.parse('2026-11-17T10:00:00Z'),
+        trader: OWNER,
+        isBuy: false,
+        mas: 1000n,
+        tokens: 2000n,
+        sold: 4000n,
+        masIn: 2000n,
+        opId: 'O1',
+      });
+    });
+
+    describe('or', () => {
+      beforeEach(() => vi.spyOn(console, 'warn').mockImplementation(() => undefined));
+
+      it('keeps to the chain while it answers', async () => {
+        const { api, http } = setup(() => json(status()));
+        const fromApi = vi.fn(async () => 2);
+        expect(await api.orWithSource('x', async () => 1, fromApi)).toEqual({
+          value: 1,
+          fromApi: false,
+          syncedAt: null,
+        });
+        expect(fromApi).not.toHaveBeenCalled();
+        expect(http).not.toHaveBeenCalled();
+      });
+
+      it('takes the API’s answer when the chain fails, and says so', async () => {
+        const { api } = setup(() => json(status()));
+        const chain = async (): Promise<number> => {
+          throw new TypeError('chain down');
+        };
+        expect(await api.orWithSource('x', chain, async () => 2)).toEqual({
+          value: 2,
+          fromApi: true,
+          syncedAt: new Date('2026-11-02T16:04:30.470726Z'),
+        });
+        expect(await api.or('x', chain, async () => 3)).toBe(3);
+      });
+    });
+  });
+
   it('retries after a 429, then gives up', async () => {
     vi.useFakeTimers();
     try {

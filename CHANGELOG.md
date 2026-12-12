@@ -31,11 +31,14 @@ Launchpad contract version it works with.
 
 - Reads: the chain first everywhere, and the RustCore API only when a chain read fails — for
   the lists of tokens and collections, a project's page, a collection's NFTs, listing prices
-  and sales figures, and on My dashboard your launches and listings. A list that came from the
-  API says so, with its sync time and "Read from the chain"; on /admin it warns that hidden
-  projects are missing from it. Slow reads stay API first, the chain as their fallback: large
-  collections, /marketplace, an NFT's older sales and My NFTs. Checks before a transaction
-  (import, presale creation) stay on the chain only.
+  and sales figures, presales (the list, a presale's page with your share in it), a token's
+  contract and tokenomics, a collection's mint settings, the fees, the holder discount and the
+  pending-upgrade banner, the Fair launches with their trades and holders, and on My dashboard
+  your balances, launches, listings (with whether the marketplace may still move the NFT) and
+  presales. A page that came from the API says so, with its sync time and "Read from the chain";
+  on /admin it warns that hidden projects are missing from it. Slow reads stay API first, the
+  chain as their fallback: large collections, /marketplace, an NFT's older sales and My NFTs.
+  Checks before a transaction (import, presale creation) stay on the chain only.
 - My dashboard: the tabs are now My Balance, My NFTs, Tokens, Collections, Listings, Presales,
   and the page opens on My Balance; its title is "My dashboard", like the menu entry.
 - My dashboard: My NFTs shows a card per NFT — its image on top, then its name, its collection

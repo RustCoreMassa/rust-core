@@ -205,3 +205,17 @@ export function vestingSummary(
   const first = p.vestFirstBps ? `${bpsPercent(p.vestFirstBps)} at the end, then ` : '';
   return `${first}${bpsPercent(p.vestCycleBps)} ${every}`;
 }
+
+/**
+ * The presales `address` created or still has MAS in (`amounts`: presale id → MAS it has
+ * there), in `all`'s order, with what it has in each.
+ */
+export function walletPresales(
+  all: readonly Presale[],
+  amounts: ReadonlyMap<bigint, bigint>,
+  address: string,
+): { presale: Presale; contribution: bigint }[] {
+  return all
+    .filter((p) => p.creator === address || amounts.has(p.id))
+    .map((presale) => ({ presale, contribution: amounts.get(presale.id) ?? 0n }));
+}

@@ -12,6 +12,7 @@ import {
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Args } from '@massalabs/massa-web3';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { CollectionItems, ItemsSource } from '../../core/launchpad/collection-items';
 import { CollectionReader, CollectionState, NftItem } from '../../core/launchpad/collection-reader';
 import { HolderDiscountStore } from '../../core/launchpad/holder-discount';
@@ -44,11 +45,13 @@ import { CollectionSettingsDialog } from './collection-settings-dialog';
 import { NftGrid } from './nft-grid';
 import { OwnerMintDialog } from './owner-mint-dialog';
 import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
+import { ApiNote } from '../../shared/ui/api-note/api-note';
 
 /** One collection: the registry record, live mint state, its NFTs, and the owner's tools. */
 @Component({
   selector: 'app-collection-page',
   imports: [
+    ApiNote,
     ExplorerLink,
     DatePipe,
     RouterLink,
@@ -67,6 +70,7 @@ import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
 })
 export class CollectionPage {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly api = inject(IndexerApi);
   private readonly registry = inject(Registry);
   private readonly collections = inject(CollectionReader);
   private readonly collectionItems = inject(CollectionItems);
@@ -86,6 +90,8 @@ export class CollectionPage {
   /** The admin removed this contract from the registry (v1.2.0+). */
   protected readonly removed = signal(false);
   protected readonly state = signal<CollectionState | null>(null);
+  /** When the contract's data is the RustCore API's copy (the chain didn't answer). */
+  protected readonly stateFromApi = signal<{ syncedAt: Date | null } | null>(null);
   protected readonly items = signal<NftItem[] | null>(null);
   /** False while pages of a large collection are still arriving from the RustCore API. */
   protected readonly itemsDone = signal(false);
@@ -239,6 +245,10 @@ export class CollectionPage {
     this.store.upsert(project);
   }
 
+  protected reload(): void {
+    void this.load(this.address());
+  }
+
   protected async refresh(): Promise<void> {
     const address = this.address();
     const run = ++this.run;
@@ -297,6 +307,7 @@ export class CollectionPage {
     this.prices.set(new Map());
     this.market.set(null);
     this.codeHash.set(null);
+    this.stateFromApi.set(null);
     this.error.set(null);
     // The collection's own state is read alongside the registry record (one round trip less);
     // it's used only if the address turns out to be a collection.
@@ -312,10 +323,19 @@ export class CollectionPage {
         if (run === this.run) this.removed.set(removed);
         return;
       }
-      const [state, codeHash] = await reads;
+      const read = await this.api.orWithSource(
+        'collection',
+        async () => {
+          const [state, codeHash] = await reads;
+          return { ...state, codeHash };
+        },
+        () => this.api.collectionContract(address),
+      );
       if (run !== this.run) return;
+      const { codeHash, ...state } = read.value;
       this.state.set(state);
       this.codeHash.set(codeHash);
+      this.stateFromApi.set(read.fromApi ? { syncedAt: read.syncedAt } : null);
       await this.loadItems(project, state, run);
     } catch (err) {
       if (run === this.run) this.error.set(toUserMessage(err));

@@ -10,6 +10,7 @@ import {
 import { RouterLink } from '@angular/router';
 import { CollectionReader, MintInfo } from '../../core/launchpad/collection-reader';
 import { HolderDiscountStore } from '../../core/launchpad/holder-discount';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
 import { Registry } from '../../core/launchpad/registry';
 import { feeSavings, mintProgress } from '../../core/launchpad/membership';
@@ -34,6 +35,7 @@ const REFRESH_MS = 30_000;
 })
 export class MembershipSection {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly api = inject(IndexerApi);
   private readonly registry = inject(Registry);
   private readonly collections = inject(CollectionReader);
   private readonly networks = inject(NetworkStore);
@@ -126,14 +128,26 @@ export class MembershipSection {
       // Can't be read: the preview stays (or nothing, without one) and the home page goes on.
       () => current() && !this.preview() && this.rejected.set(true),
     );
-    const state = this.collections.state(address).then(
-      (state) => current() && this.mint.set(state.mint),
-      () => current() && this.mint.set(null),
-    );
-    const config = this.launchpad.config().then(
-      (config) => current() && this.config.set(config),
-      () => current() && this.config.set(null),
-    );
+    const state = this.api
+      .or(
+        'collection',
+        () => this.collections.state(address),
+        () => this.api.collectionContract(address),
+      )
+      .then(
+        (state) => current() && this.mint.set(state.mint),
+        () => current() && this.mint.set(null),
+      );
+    const config = this.api
+      .or(
+        'fees',
+        () => this.launchpad.config(),
+        async () => (await this.api.launchpadSettings()).config,
+      )
+      .then(
+        (config) => current() && this.config.set(config),
+        () => current() && this.config.set(null),
+      );
     await Promise.all([record, state, config]);
   }
 

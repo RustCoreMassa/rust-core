@@ -33,6 +33,7 @@ import {
 } from '../../core/fairlaunch/curve';
 import { tradePrice } from '../../core/fairlaunch/chart';
 import { FairLaunchReader } from '../../core/fairlaunch/fair-launch-reader';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { Launch, Trade } from '../../core/fairlaunch/records';
 import { parseSupply } from '../../core/launchpad/launch-rules';
 import { ALLOWANCE_COINS } from '../../core/launchpad/presale-cost';
@@ -52,6 +53,7 @@ import { Holder } from '../../core/launchpad/holders';
 import { PriceChart } from './price-chart';
 import { TradeList } from './trade-list';
 import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
+import { ApiNote } from '../../shared/ui/api-note/api-note';
 
 type Side = 'buy' | 'sell';
 type Busy = 'buy' | 'approve' | 'sell' | 'graduate' | null;
@@ -65,6 +67,7 @@ const HOLDERS_EVERY_MS = 15_000;
 @Component({
   selector: 'app-fair-launch-page',
   imports: [
+    ApiNote,
     ExplorerLink,
     DatePipe,
     RouterLink,
@@ -82,6 +85,7 @@ const HOLDERS_EVERY_MS = 15_000;
 })
 export class FairLaunchPage {
   private readonly fair = inject(FairLaunchReader);
+  private readonly api = inject(IndexerApi);
   private readonly tokens = inject(TokenReader);
   private readonly transactions = inject(Transactions);
   protected readonly network = inject(NetworkStore);
@@ -93,6 +97,8 @@ export class FairLaunchPage {
 
   /** undefined = loading, null = not found. */
   protected readonly launch = signal<Launch | null | undefined>(undefined);
+  /** When the page shows the RustCore API's copy (the chain didn't answer): its sync time. */
+  protected readonly fromApi = signal<{ syncedAt: Date | null } | null>(null);
   /** The wallet's balance of the token, smallest units; null when unknown. */
   protected readonly balance = signal<bigint | null>(null);
   /** The launch's trade history, oldest first; grows as new trades come in. */
@@ -317,12 +323,20 @@ export class FairLaunchPage {
   private async loadHolders(token: string, key: string): Promise<void> {
     this.holdersAt = Date.now();
     try {
-      const holders = await this.tokens.holders(token);
+      const holders = await this.api.or(
+        'holders',
+        () => this.tokens.holders(token),
+        () => this.api.tokenHolders(token),
+      );
       if (key === this.holdersOf) this.holders.set(holders);
     } catch {
       // Kept as they were; read again with the next trades.
       this.holdersAt = 0;
     }
+  }
+
+  protected retry(): void {
+    void this.load(this.id(), this.wallet.address());
   }
 
   private async load(id: string, holder: string | null): Promise<void> {
@@ -335,16 +349,32 @@ export class FairLaunchPage {
       return;
     }
     try {
-      const l = await this.fair.launch(launchId);
-      if (run !== this.run) return;
-      const key = `${this.fair.address()}:${l.id}`;
+      const key = `${this.fair.address()}:${launchId}`;
       const known = key === this.tradesOf ? this.trades() : [];
-      const fresh =
-        BigInt(known.length) < l.trades
-          ? await this.fair.trades(l.id, BigInt(known.length), l.trades)
-          : [];
-      const balance = holder ? await this.tokens.balanceOf(l.token, holder) : null;
+      const read = await this.api.orWithSource(
+        'fair launch',
+        async () => {
+          const l = await this.fair.launch(launchId);
+          const fresh =
+            BigInt(known.length) < l.trades
+              ? await this.fair.trades(l.id, BigInt(known.length), l.trades)
+              : [];
+          const balance = holder ? await this.tokens.balanceOf(l.token, holder) : null;
+          return { l, fresh, balance };
+        },
+        async () => {
+          const l = await this.api.fairLaunch(launchId);
+          const fresh =
+            BigInt(known.length) < l.trades
+              ? await this.api.fairTrades(l.id, BigInt(known.length))
+              : [];
+          const balance = holder ? ((await this.api.ownerTokens(holder)).get(l.token) ?? 0n) : null;
+          return { l, fresh, balance };
+        },
+      );
       if (run !== this.run) return;
+      const { l, fresh, balance } = read.value;
+      this.fromApi.set(read.fromApi ? { syncedAt: read.syncedAt } : null);
       this.launch.set(l);
       if (key !== this.tradesOf || fresh.length) {
         this.tradesOf = key;

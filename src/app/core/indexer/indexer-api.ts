@@ -9,9 +9,38 @@ import {
   SOURCE_LAUNCHED,
   Sale,
 } from '../launchpad/records';
+import { Launch, Trade } from '../fairlaunch/records';
+import { CollectionState } from '../launchpad/collection-reader';
+import { Holder } from '../launchpad/holders';
+import { Presale, Tokenomics } from '../launchpad/records';
+import { TokenState } from '../launchpad/token-reader';
 import { NetworkStore } from '../network/network-store';
 import { NETWORKS, NetworkId } from '../network/networks';
 import { stripHidden } from '../utils/hidden-chars';
+import {
+  LaunchpadSettings,
+  PresaleWallet,
+  RawCollectionContract,
+  RawContribution,
+  RawFairLaunch,
+  RawLaunchpad,
+  RawPresale,
+  RawPresaleWallet,
+  RawToken,
+  RawTokenBalance,
+  RawTokenomics,
+  RawTrade,
+  collectionState,
+  fromHex,
+  holder,
+  launch,
+  launchpadSettings,
+  presale,
+  presaleWallet,
+  tokenState,
+  tokenomics,
+  trade,
+} from './api-records';
 
 /** The HTTP client of the RustCore API. Replaced in tests. */
 export const API_FETCH = new InjectionToken<typeof fetch>('API_FETCH', {
@@ -62,6 +91,8 @@ export interface IndexedListing {
   readonly listing: Listing;
   /** The seller still holds the NFT, per the indexed holders. */
   readonly sellerHolds: boolean;
+  /** The marketplace may move the NFT (its approval or the seller's approval for all). */
+  readonly approved: boolean;
   readonly expired: boolean;
 }
 
@@ -115,6 +146,7 @@ interface RawListing {
   royaltyBps: number | null;
   royaltyReceiver: string;
   sellerHolds: boolean;
+  approved: boolean;
   expired: boolean;
 }
 
@@ -226,6 +258,100 @@ export class IndexerApi {
   }
 
   /**
+   * `chain()`, or when it fails the same data through `api()` (see `fallback`). For pages only:
+   * a check before signing reads the chain alone.
+   */
+  async or<T>(what: string, chain: () => Promise<T>, api: () => Promise<T>): Promise<T> {
+    return (await this.orWithSource(what, chain, api)).value;
+  }
+
+  /** As `or`, saying when the value came from the API (`syncedAt`, else null). */
+  async orWithSource<T>(
+    what: string,
+    chain: () => Promise<T>,
+    api: () => Promise<T>,
+  ): Promise<{ value: T; fromApi: boolean; syncedAt: Date | null }> {
+    try {
+      return { value: await chain(), fromApi: false, syncedAt: null };
+    } catch (err) {
+      const { value, syncedAt } = await this.fallback(what, err, api);
+      return { value, fromApi: true, syncedAt };
+    }
+  }
+
+  /** The Launchpad's settings as of the latest round. */
+  async launchpadSettings(): Promise<LaunchpadSettings> {
+    return launchpadSettings(await this.get<RawLaunchpad>('/launchpad'));
+  }
+
+  /** Every presale, newest first. */
+  async presales(): Promise<Presale[]> {
+    return (await this.pages<RawPresale>('/presales', {})).map(presale);
+  }
+
+  /** One presale; with what it still owes its creator (Launchpad v1.8.0+). */
+  async presale(id: bigint): Promise<{ presale: Presale; reclaimable: bigint }> {
+    const raw = await this.get<RawPresale>(`/presales/${id}`);
+    return { presale: presale(raw), reclaimable: BigInt(raw.reclaimable) };
+  }
+
+  /** What `address` has in a presale: zero and false when it never took part. */
+  async presaleWallet(id: bigint, address: string): Promise<PresaleWallet> {
+    return presaleWallet(await this.get<RawPresaleWallet>(`/presales/${id}/wallets/${address}`));
+  }
+
+  /** The presales `address` still has MAS in, newest first, with its contribution. */
+  async contributions(address: string): Promise<{ presale: Presale; contribution: bigint }[]> {
+    return (await this.pages<RawContribution>(`/owners/${address}/presales`, {})).map((c) => ({
+      presale: presale(c.presale),
+      contribution: BigInt(c.wallet.contribution),
+    }));
+  }
+
+  /** A token's contract: supply, owner, template settings. */
+  async token(address: string): Promise<TokenState & { codeHash: string }> {
+    const raw = await this.get<RawToken>(`/tokens/${address}`);
+    return { ...tokenState(raw), codeHash: raw.codeHash };
+  }
+
+  /** A token's holders, largest first. */
+  async tokenHolders(address: string): Promise<Holder[]> {
+    return (await this.pages<RawTokenBalance>(`/tokens/${address}/holders`, {})).map(holder);
+  }
+
+  /** A token's declared tokenomics; null when none. */
+  async tokenomics(address: string): Promise<Tokenomics | null> {
+    return tokenomics(await this.get<RawTokenomics>(`/tokens/${address}/tokenomics`));
+  }
+
+  /** `owner`'s balance of every token of the registry and of the fair launches it holds. */
+  async ownerTokens(owner: string): Promise<Map<string, bigint>> {
+    const raw = await this.pages<RawTokenBalance>(`/owners/${owner}/tokens`, {});
+    return new Map(raw.map((b) => [b.token, BigInt(b.balance)]));
+  }
+
+  /** A collection's contract: owner, mint settings, whether its code can change. */
+  async collectionContract(address: string): Promise<CollectionState & { codeHash: string }> {
+    const raw = await this.get<RawCollectionContract>(`/collections/${address}/contract`);
+    return { ...collectionState(raw), codeHash: raw.codeHash };
+  }
+
+  /** Every fair launch its admin didn't hide, newest first. */
+  async fairLaunches(): Promise<Launch[]> {
+    return (await this.pages<RawFairLaunch>('/fair-launches', {})).map(launch);
+  }
+
+  async fairLaunch(id: bigint): Promise<Launch> {
+    return launch(await this.get<RawFairLaunch>(`/fair-launches/${id}`));
+  }
+
+  /** A launch's trades from index `from` (0 = the first), oldest first. */
+  async fairTrades(id: bigint, from: bigint): Promise<Trade[]> {
+    const raw = await this.pages<RawTrade>(`/fair-launches/${id}/trades`, {});
+    return raw.filter((t) => BigInt(t.index) >= from).map(trade);
+  }
+
+  /**
    * Every token or collection of the registry, newest first, hidden ones left out; only those
    * `creator` launched or imported when given. `onPage` gets the list so far after each page.
    */
@@ -256,6 +382,7 @@ export class IndexerApi {
     return (await this.pages<RawListing>('/listings', { seller })).map((raw) => ({
       listing: listing(raw),
       sellerHolds: raw.sellerHolds,
+      approved: raw.approved,
       expired: raw.expired,
     }));
   }
@@ -295,7 +422,7 @@ export class IndexerApi {
 
   /**
    * Prices of the collection's listings that can still be bought as far as the API knows (the
-   * seller holds the NFT, not expired; the approval isn't indexed), by token id.
+   * seller holds the NFT, the marketplace may move it, not expired), by token id.
    */
   async validListingPrices(collection: string): Promise<Map<bigint, bigint>> {
     const listings = await this.pages<Pick<RawListing, 'tokenId' | 'price'>>('/listings', {
@@ -313,7 +440,7 @@ export class IndexerApi {
 
   /**
    * Every listing that can still be bought as far as the API knows (the seller holds the NFT,
-   * not expired; the approval isn't indexed), newest first.
+   * the marketplace may move it, not expired), newest first.
    */
   async validListings(): Promise<Listing[]> {
     return (await this.pages<RawListing>('/listings', { validOnly: 'true' })).map(listing);
@@ -421,12 +548,6 @@ function project(raw: RawProject): Project {
     royaltyReceiver: raw.royaltyReceiver,
     info: { ...raw.info, description: stripHidden(raw.info.description) },
   };
-}
-
-function fromHex(hex: string): Uint8Array {
-  const bytes = new Uint8Array(hex.length >> 1);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return bytes;
 }
 
 function nft(raw: RawNft): IndexedNft {

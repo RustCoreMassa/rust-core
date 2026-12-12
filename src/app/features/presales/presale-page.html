@@ -2,7 +2,14 @@
   <a class="back muted" routerLink="/presales">← All presales</a>
 
   @if (presale() === undefined) {
-    <div class="card"><span class="skeleton" style="width: 50%; height: 28px"></span></div>
+    @if (error(); as message) {
+      <div class="notice notice-error" role="alert">
+        {{ message }}
+        <button class="btn btn-ghost btn-sm" type="button" (click)="retry()">Try again</button>
+      </div>
+    } @else {
+      <div class="card"><span class="skeleton" style="width: 50%; height: 28px"></span></div>
+    }
   } @else if (presale() === null) {
     <div class="card">
       <h1>Presale not found</h1>
@@ -11,6 +18,9 @@
   } @else {
     @let p = presale()!;
     @let t = token();
+    @if (fromApi(); as from) {
+      <app-api-note [syncedAt]="from.syncedAt" (retry)="retry()" />
+    }
     <div class="layout">
       <div class="main">
         <div class="card head">

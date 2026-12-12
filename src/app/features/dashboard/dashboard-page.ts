@@ -34,7 +34,7 @@ import {
   categoryLabel,
 } from '../../core/launchpad/records';
 import { formatShare, holdingKey, portfolio } from '../../core/launchpad/portfolio';
-import { PHASE_LABELS, presalePhase } from '../../core/launchpad/presale-state';
+import { PHASE_LABELS, presalePhase, walletPresales } from '../../core/launchpad/presale-state';
 import {
   HeldToken,
   TokenBalances,
@@ -91,6 +91,12 @@ interface MyNfts {
 const NFT_STEP = 24;
 
 /** The connected wallet's token balances, NFTs, launches, imports, listings and presales. */
+/** A presale with what the wallet still has in it. */
+interface PresaleShare {
+  presale: Presale;
+  contribution: bigint;
+}
+
 @Component({
   selector: 'app-dashboard-page',
   imports: [
@@ -131,6 +137,8 @@ export class DashboardPage {
   protected readonly demo = computed(() => this.demoAvailable && !!this.query()?.has('demo'));
   /** MAS, then the tokens launched on RustCore that the wallet holds; null while loading. */
   protected readonly held = signal<HeldToken[] | null>(null);
+  /** What My Balance couldn't read (shown on that tab only). */
+  protected readonly balanceNotice = signal<string | null>(null);
   /** MAS per whole token, by token address, for the tokens priced so far. */
   private readonly masPerToken = signal<ReadonlyMap<string, number>>(new Map());
   /** USD per MAS; null until read, or where Dusa has no dollar pool. */
@@ -197,6 +205,7 @@ export class DashboardPage {
         this.run++;
         this.mine.set([null, null]);
         this.held.set(null);
+        this.balanceNotice.set(null);
         this.masPerToken.set(new Map());
         this.masUsd.set(null);
         this.pricing.set(false);
@@ -339,12 +348,18 @@ export class DashboardPage {
     try {
       const [launches] = await Promise.all([
         this.fairLaunch.address()
-          ? this.fairLaunch.all().catch((err) => {
-              console.warn('[fair launch] launches unread, balances without memecoins:', err);
-              if (run === this.run)
-                this.error.set("Memecoins couldn't be read: they're missing below.");
-              return [];
-            })
+          ? this.api
+              .or(
+                'fair launches',
+                () => this.fairLaunch.all(),
+                () => this.api.fairLaunches(),
+              )
+              .catch((err) => {
+                console.warn('[fair launch] launches unread, balances without memecoins:', err);
+                if (run === this.run)
+                  this.balanceNotice.set("Memecoins couldn't be read: they're missing below.");
+                return [];
+              })
           : [],
         this.store.load(KIND_TOKEN),
       ]);
@@ -352,11 +367,27 @@ export class DashboardPage {
       if (tokens.error && run === this.run) this.error.set(tokens.error);
       const candidates = balanceCandidates(tokens.projects, launches);
       const [mas, balances] = await Promise.all([
-        this.tokenBalances.mas(address),
-        this.tokenBalances.of(candidates, address),
+        // The API doesn't serve MAS balances: without the chain, MAS is left out.
+        this.tokenBalances.mas(address).catch((err) => {
+          console.warn('[balances] MAS unread:', err);
+          if (run === this.run)
+            this.balanceNotice.set("Your MAS couldn't be read: it's missing below.");
+          return null;
+        }),
+        this.api.or(
+          'balances',
+          () => this.tokenBalances.of(candidates, address),
+          async () => {
+            const held = await this.api.ownerTokens(address);
+            return candidates.map((c) => held.get(c.address) ?? 0n);
+          },
+        ),
       ]);
       if (run !== this.run) return;
-      const held = [masHolding(mas), ...heldTokens(candidates, balances)];
+      const held = [
+        ...(mas === null ? [] : [masHolding(mas)]),
+        ...heldTokens(candidates, balances),
+      ];
       this.held.set(held);
       await this.loadPrices(held, run);
     } catch (err) {
@@ -492,7 +523,7 @@ export class DashboardPage {
   private async apiListings(indexed: readonly IndexedListing[]): Promise<MyListing[]> {
     const projects = new Map<string, Promise<Project | null>>();
     const list: MyListing[] = [];
-    for (const { listing, sellerHolds, expired } of indexed) {
+    for (const { listing, sellerHolds, approved, expired } of indexed) {
       if (!projects.has(listing.collection))
         projects.set(
           listing.collection,
@@ -500,25 +531,45 @@ export class DashboardPage {
         );
       const problem = expired
         ? 'This listing has expired'
-        : sellerHolds
-          ? ''
-          : 'The seller no longer owns this NFT';
+        : !sellerHolds
+          ? 'The seller no longer owns this NFT'
+          : !approved
+            ? 'The seller withdrew the approval'
+            : '';
       list.push({ listing, project: await projects.get(listing.collection)!, problem });
     }
     return list;
   }
 
   /** Presales the wallet created, and those where it has a contribution to claim or refund. */
+  /** Presales `address` created or still has MAS in, with its contribution, from the chain. */
+  private async chainPresales(address: string): Promise<PresaleShare[]> {
+    const all = await this.launchpad.allPresales();
+    const amounts = new Map<bigint, bigint>();
+    for (const id of await this.launchpad.contributionsOf(address))
+      amounts.set(id, await this.launchpad.contribution(id, address));
+    return walletPresales(all, amounts, address);
+  }
+
+  /** The same from the RustCore API, in the same order. */
+  private async apiPresales(address: string): Promise<PresaleShare[]> {
+    const [all, contributed] = await Promise.all([
+      this.api.presales(),
+      this.api.contributions(address),
+    ]);
+    const amounts = new Map(contributed.map((c) => [c.presale.id, c.contribution]));
+    return walletPresales(all, amounts, address);
+  }
+
   private async loadPresales(address: string, run: number): Promise<void> {
     try {
-      const all = await this.launchpad.allPresales();
-      const contributed = new Set(await this.launchpad.contributionsOf(address));
+      const mine = await this.api.or(
+        'presales',
+        () => this.chainPresales(address),
+        () => this.apiPresales(address),
+      );
       const list: MyPresale[] = [];
-      for (const presale of all) {
-        if (presale.creator !== address && !contributed.has(presale.id)) continue;
-        const contribution = contributed.has(presale.id)
-          ? await this.launchpad.contribution(presale.id, address)
-          : 0n;
+      for (const { presale, contribution } of mine) {
         const token = await this.registry.byAddress(presale.token).catch(() => null);
         list.push({ presale, token, contribution });
       }

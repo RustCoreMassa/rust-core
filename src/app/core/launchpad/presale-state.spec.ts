@@ -24,6 +24,7 @@ import {
   reachesSoftCap,
   timeLeft,
   unitsBought,
+  walletPresales,
   wholeUnitsAmount,
 } from './presale-state';
 
@@ -224,5 +225,19 @@ describe('whole token units (audit #10)', () => {
           expect(unitsBought(rate, contributed, whole), label).toBe(units);
           expect(unitsBought(rate, contributed, whole - 1n), label).toBeLessThan(units);
         }
+  });
+});
+
+describe('a wallet’s presales', () => {
+  it('keeps those it created or still has MAS in, in the list’s order', () => {
+    const created = { ...base, id: 1n };
+    const other = { ...base, id: 2n, creator: 'AU1bob' };
+    const joined = { ...base, id: 3n, creator: 'AU1bob' };
+    const mine = walletPresales([created, other, joined], new Map([[3n, 2n * MAS]]), 'AU1alice');
+    expect(mine).toEqual([
+      { presale: created, contribution: 0n },
+      { presale: joined, contribution: 2n * MAS },
+    ]);
+    expect(walletPresales([created, other], new Map(), 'AU1carol')).toEqual([]);
   });
 });

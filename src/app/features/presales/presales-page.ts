@@ -8,6 +8,7 @@ import {
   untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
 import {
   PHASE_LABELS,
@@ -21,6 +22,7 @@ import { NetworkStore } from '../../core/network/network-store';
 import { toUserMessage } from '../../core/utils/user-error';
 import { PresaleProgress } from '../../shared/ui/presale-progress/presale-progress';
 import { ProjectLogo } from '../../shared/ui/project-logo/project-logo';
+import { ApiNote } from '../../shared/ui/api-note/api-note';
 
 type Filter = 'all' | 'live' | 'upcoming' | 'ended' | 'success' | 'closed';
 
@@ -36,7 +38,7 @@ const FILTERS: { id: Filter; label: string }[] = [
 /** Every presale in the Launchpad, live first. */
 @Component({
   selector: 'app-presales-page',
-  imports: [RouterLink, ProjectLogo, PresaleProgress],
+  imports: [RouterLink, ProjectLogo, PresaleProgress, ApiNote],
   templateUrl: './presales-page.html',
   styleUrl: './presales-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,10 +47,13 @@ export class PresalesPage {
   protected readonly launchpad = inject(LaunchpadReader);
   protected readonly network = inject(NetworkStore);
   private readonly store = inject(ProjectStore);
+  private readonly api = inject(IndexerApi);
 
   /** null while loading. */
   protected readonly presales = signal<Presale[] | null>(null);
   protected readonly error = signal<string | null>(null);
+  /** When the list is the RustCore API's copy (the chain didn't answer): its sync time. */
+  protected readonly fromApi = signal<{ syncedAt: Date | null } | null>(null);
   protected readonly filter = signal<Filter>('all');
   protected readonly filters = FILTERS;
   protected readonly labels = PHASE_LABELS;
@@ -106,14 +111,24 @@ export class PresalesPage {
     return this.labels[phase];
   }
 
+  protected retry(): void {
+    void this.load();
+  }
+
   private async load(): Promise<void> {
     const run = ++this.run;
     this.presales.set(null);
     this.error.set(null);
     try {
       await this.store.load(KIND_TOKEN);
-      const all = await this.launchpad.allPresales();
-      if (run === this.run) this.presales.set(all);
+      const read = await this.api.orWithSource(
+        'presales',
+        () => this.launchpad.allPresales(),
+        () => this.api.presales(),
+      );
+      if (run !== this.run) return;
+      this.fromApi.set(read.fromApi ? { syncedAt: read.syncedAt } : null);
+      this.presales.set(read.value);
     } catch (err) {
       if (run !== this.run) return;
       this.error.set(toUserMessage(err));
