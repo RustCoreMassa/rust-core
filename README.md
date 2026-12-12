@@ -272,7 +272,6 @@ the links. Pin your files so they stay online.
 - [x] Presale tokens go back to their owner in a separate step: a token's code can no longer
       lock refunds (v1.8.0)
 - [x] An indexer for very large collections, and a [public API](#public-api)
-- [ ] Independent security audit
 - [x] RustCore Wallet connection
 
 **Phase 3 — RustCore, one app** *(in progress)*
@@ -289,7 +288,9 @@ the links. Pin your files so they stay online.
 - [x] A least time on the curve before the move to Dusa; Core Keepers discount on the launch fee
 - [x] Admin tools: hide a launch (no more buys, sells stay open), settings, fees
 - [x] The Fair Launch contract on mainnet (1.10)
-- [ ] Independent security audit
+
+**Beyond**
+- [ ] Independent security audit of RustCore: the Launchpad and Fair Launch contracts
 
 ## Community
 

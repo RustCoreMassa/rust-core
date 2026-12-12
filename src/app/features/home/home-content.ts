@@ -226,12 +226,11 @@ export const ROADMAP: readonly RoadmapTrack[] = [
   {
     tag: 'RustCore · Next',
     title: 'Launchpad extras',
-    status: 'In progress',
+    status: 'Live',
     items: [
       done('Presale whitelist & vesting (contract v1.8.0)'),
       done('Contract v1.8.0 on mainnet'),
       done('Connection with RustCore Wallet'),
-      next('Independent security audit'),
     ],
   },
   {
@@ -245,7 +244,6 @@ export const ROADMAP: readonly RoadmapTrack[] = [
       done('A least time on the curve, Core Keepers discount'),
       done('Admin tools: hide a launch, settings, fees'),
       done('Live on mainnet'),
-      next('Independent security audit'),
     ],
   },
   {
@@ -259,7 +257,6 @@ export const ROADMAP: readonly RoadmapTrack[] = [
       done('Custom tokens and .massa registration'),
       done('On Massa’s official DeWeb gateway'),
       done('NFT gallery'),
-      next('Independent security audit'),
       next('Translations'),
     ],
   },
@@ -292,6 +289,8 @@ export const ROADMAP: readonly RoadmapTrack[] = [
     title: 'Beyond',
     status: 'Exploring',
     items: [
+      next('Independent security audit of RustCore'),
+      next('Independent security audit of RustCore Wallet'),
       next('More tools for the Massa ecosystem, in this app'),
       next('Hardware-wallet support'),
     ],

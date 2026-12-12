@@ -48,6 +48,8 @@ Launchpad contract version it works with.
 - Roadmap: "Token payments on the marketplace" is dropped (the marketplace stays in MAS), and so is
   "Presale liquidity on Dusa, added and locked by the Launchpad" (each token's owner adds liquidity
   from the token page).
+- Roadmap: the independent security audit moves to the "Beyond" card, one item per product
+  (RustCore, RustCore Wallet), instead of an item on each card.
 - README: the launch and import fees have no cap in the contract; they follow the price of MAS
   and every change is announced publicly first.
 
