@@ -129,9 +129,10 @@ src/app/
 ├── layout/          Header, footer, connect-wallet dialog
 └── shared/          Pipes and UI pieces (icons, info form, badges, logo, presale progress)
 src/environments/    Production and development settings (local links, IPFS gateway)
-public/templates/    Frozen source of every template version (for "Download original code")
+public/templates/    Frozen source of every template version (for "Download original code";
+                     rc-meme/v1 is the Fair Launch v1.1.0 token)
 smart-contract/
-├── assembly/contracts/  launchpad.ts, rc-token.ts, rc-collection.ts, fair-launch.ts — one .wasm each
+├── assembly/contracts/  launchpad.ts, rc-token.ts, rc-collection.ts, fair-launch.ts, rc-meme.ts — one .wasm each
 ├── assembly/lib/        Internal modules: ownable, mutable, launchpad/ (keys, records,
 │                        rules, settlement, marketplace, presale, math)
 ├── assembly/__tests__/  as-pect tests, incl. the app ↔ contract encoding cross-check
@@ -172,7 +173,9 @@ the bytecode stored on-chain (checked by hash). **Never edit a published version
 change is a new version: a new snapshot folder, its entry in `TEMPLATE_FILES`
 (`core/launchpad/original-code.ts`), its hash in `KNOWN_TEMPLATES`
 (`core/launchpad/templates.ts`) — the app refuses launches from templates it doesn't know — and
-`setTemplate` on-chain from the Admin page.
+`setTemplate` on-chain from the Admin page. RC-Meme, the Fair Launch token, is the exception: a
+Fair Launch contract keeps its bytecode from its deployment, so a new RC-Meme version means a new
+snapshot, its hash in `KNOWN_MEME_TEMPLATES` and a new Fair Launch deployment.
 
 ## Tests
 

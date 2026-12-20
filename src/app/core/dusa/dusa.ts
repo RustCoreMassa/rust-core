@@ -30,6 +30,8 @@ export function addLiquidityStorage(bins: number): bigint {
  * doesn't use; e2e-dusa.ts measured 9.39 MAS on buildnet (2026-11-04).
  */
 export const CREATE_PAIR_COINS = 12_000_000_000n;
+/** What creating a pair costs (the pair contract's storage): 9.39 MAS on buildnet (2026-11-04). */
+export const PAIR_COST = 9_390_000_000n;
 
 /** Default price move a liquidity add accepts (amounts and active bin), in basis points. */
 export const SLIPPAGE_BPS = 100;

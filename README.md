@@ -56,8 +56,10 @@ four principles:
 > small amounts. New in 1.10: **Fair Launch**, memecoins on a bonding curve that list themselves
 > on Dusa, with a contract of its own: v1.0.0 at
 > `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (no upgrade function, not audited yet
-> either). New in 1.11: **My Balance** on My dashboard, with prices from Dusa, and the RustCore
-> API as a fallback whenever the chain doesn't answer.
+> either). New in 1.11: **My Balance** on My dashboard, with prices from Dusa, the RustCore
+> API as a fallback whenever the chain doesn't answer, and Fair Launch **v1.1.0** for the next
+> launches: their Dusa pool is created with the launch and the token goes only to wallets until
+> the move, so nobody can keep a launch from listing itself (v1.0.0 keeps trading its own).
 
 ## What you can do
 
@@ -72,7 +74,7 @@ four principles:
 | 📊 **Tokenomics** | Show how your token's supply is split — team, liquidity, community… — as a chart on its page, with the live balance of each address you name. Declared at launch or anytime later; checked to add up to the supply. |
 | 👛 **My dashboard** | Your MAS and every token of RustCore you hold — launched, imported (marked) or a Fair launch memecoin — valued with prices from Dusa, with a ring of how your total splits; your NFTs; then your launches and imports, listings and presales. |
 | ✏️ **Edit & download** | Change your project's description, logo and links anytime, and download the original contract code as a zip. |
-| 🎢 **Fair launch** | A memecoin in one transaction, no capital needed: 1 B tokens, no owner. 800 M sell on a bonding curve whose price rises with each buy; when it sells out (at the earliest a set time after its launch, 24 h on mainnet), the contract lists the token on Dusa by itself with the last 200 M tokens and the MAS raised, and locks that liquidity for good. Each launch has a live price chart, its trades and its top holders, all read from the chain. How it works: [docs/FAIR_LAUNCH.md](docs/FAIR_LAUNCH.md). |
+| 🎢 **Fair launch** | A memecoin in one transaction, no capital needed: 1 B tokens, no owner. 800 M sell on a bonding curve whose price rises with each buy; when it sells out (at the earliest a set time after its launch, 24 h on mainnet), the contract lists the token on Dusa by itself with the last 200 M tokens and the MAS raised, and locks that liquidity for good. The Dusa pool is created with the launch and, until the move, the token goes only to wallets, so nobody can block it; a curve still not on Dusa a week after selling out takes sells again. Each launch has a live price chart, its trades and its top holders, all read from the chain. How it works: [docs/FAIR_LAUNCH.md](docs/FAIR_LAUNCH.md). |
 | 🔒 **Mutable or immutable** | Choose at launch whether you can ever upgrade your contract's code. Immutable means nobody — you included — can change it. |
 | 🏠 **RustCore, in one place** | The home page gathers what the RustCore site used to show: RustCore Wallet and where to get it, the Core Keepers membership NFT, the fees, what shipped, the roadmap and the FAQ. New tools join this app as they ship. |
 
@@ -120,8 +122,8 @@ of MAS, and every change is announced publicly first. A transaction can never ta
 than your wallet showed you.
 
 **Fair launch** (in the Fair Launch contract's config, readable by anyone): 50 MAS to launch
-a memecoin (less the holder discount below), 1% of every buy and sell on the curve, and 2% of
-the MAS raised when it moves to Dusa. The MAS in a curve belongs to its holders: the admin can
+a memecoin (less the holder discount below) plus the storage of its Dusa pool (~9.4 MAS, kept
+by Dusa), 1% of every buy and sell on the curve, and 2% of the MAS raised when it moves to Dusa. The MAS in a curve belongs to its holders: the admin can
 withdraw only the fees.
 
 **Holder discount** (Launchpad v1.4.0): whoever holds at least one NFT of the RustCore
@@ -283,12 +285,14 @@ the links. Pin your files so they stay online.
 - [ ] More tools for the Massa ecosystem, in this app
 
 **Phase 4 — Fair launch** *(live)*
-- [x] Memecoins on a bonding curve, no capital needed, no owner (contract v1.0.0)
+- [x] Memecoins on a bonding curve, no capital needed, no owner (contract v1.0.0, then v1.1.0)
 - [x] Listed on Dusa by the contract itself, its liquidity locked for good
 - [x] Live price chart, trades and top holders, read from the chain
 - [x] A least time on the curve before the move to Dusa; Core Keepers discount on the launch fee
 - [x] Admin tools: hide a launch (no more buys, sells stay open), settings, fees
 - [x] The Fair Launch contract on mainnet (1.10)
+- [x] A move to Dusa nobody can block: the pool created with the launch, the token only in
+      wallets until then, sells reopened if it still isn't on Dusa a week later (v1.1.0, 1.11)
 
 **Beyond**
 - [ ] Independent security audit of RustCore: the Launchpad and Fair Launch contracts

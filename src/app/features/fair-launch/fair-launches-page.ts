@@ -58,8 +58,8 @@ export class FairLaunchesPage {
   constructor() {
     effect(() => {
       this.network.network();
-      const address = this.fair.address();
-      untracked(() => (address ? void this.load() : this.launches.set([])));
+      const deployed = this.fair.contracts().length > 0;
+      untracked(() => (deployed ? void this.load() : this.launches.set([])));
     });
   }
 

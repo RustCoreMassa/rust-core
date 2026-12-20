@@ -25,6 +25,7 @@ import {
   readTokenomics,
   readUpgradeProposal,
 } from './records';
+import { atLeast } from '../utils/version';
 
 /** First Launchpad version with setTokenomics / getTokenomics and createToken's last argument. */
 export const TOKENOMICS_VERSION = '1.1.0';
@@ -50,15 +51,7 @@ export const RECLAIM_VERSION = '1.8.0';
 /** Addresses one addToWhitelist / removeFromWhitelist call takes (the contract's limit). */
 export const WHITELIST_BATCH = 200;
 
-/** "1.10.0" ≥ "1.9.2": compares x.y.z numerically. */
-export function atLeast(version: string, minimum: string): boolean {
-  const a = version.split('.').map(Number);
-  const b = minimum.split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
-  }
-  return true;
-}
+export { atLeast };
 
 /** A storage key prefix of the Launchpad: `tag` + the presale id as 8 bytes big-endian. */
 export function presaleKeyPrefix(tag: string, presaleId: bigint): Uint8Array {

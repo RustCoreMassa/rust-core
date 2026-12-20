@@ -20,8 +20,10 @@ import {
   quoteBuy,
   withSlippage,
 } from '../../core/fairlaunch/curve';
+import { poolAtLaunch } from '../../core/fairlaunch/contracts';
 import { FairLaunchReader } from '../../core/fairlaunch/fair-launch-reader';
 import { FairConfig } from '../../core/fairlaunch/records';
+import { CREATE_PAIR_COINS, PAIR_COST } from '../../core/dusa/dusa';
 import {
   descriptionError,
   nameError,
@@ -29,11 +31,11 @@ import {
   symbolError,
   urlError,
 } from '../../core/launchpad/launch-rules';
-import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
-import { EMPTY_INFO, KIND_TOKEN, ProjectInfo, writeInfo } from '../../core/launchpad/records';
-import { assertKnownTemplate } from '../../core/launchpad/templates';
+import { EMPTY_INFO, ProjectInfo, hex, writeInfo } from '../../core/launchpad/records';
+import { newestMemeTemplate } from '../../core/launchpad/templates';
 import { Transactions, eventFields } from '../../core/launchpad/transactions';
 import { NetworkStore } from '../../core/network/network-store';
+import { sha256 } from '../../core/utils/sha256';
 import { formatUnits } from '../../core/utils/token-amount';
 import { toUserMessage } from '../../core/utils/user-error';
 import { WalletStore } from '../../core/wallet/wallet-store';
@@ -61,10 +63,10 @@ export class CreateFairLaunchPage {
   private readonly connectDialog = viewChild.required(ConnectWalletDialog);
   private readonly discount = inject(HolderDiscountStore);
 
-  private readonly launchpad = inject(LaunchpadReader);
-
   protected readonly config = signal<FairConfig | null>(null);
-  /** Storage of the new token contract (the Launchpad's token template), nanoMAS. */
+  /** What creating the launch's Dusa pool costs, about (the Factory refunds what it doesn't use). */
+  protected readonly poolCost = PAIR_COST;
+  /** Storage of the new token contract (RC-Meme, the code the Fair Launch holds), nanoMAS. */
   protected readonly contractStorage = signal<bigint | null>(null);
   protected readonly contractCost = computed(() => {
     const storage = this.contractStorage();
@@ -132,36 +134,46 @@ export class CreateFairLaunchPage {
     return c ? c.creationFee - feeOf(c.creationFee, this.discount.bps()) : null;
   });
 
-  /** Fee + the token contract's storage and deposit + dev buy and its fee, before the record. */
+  /**
+   * Fee + the token contract's storage and deposit + the Dusa pool + dev buy and its fee, before
+   * the record: about what the launch costs.
+   */
   protected readonly cost = computed(() => {
     const c = this.config();
     const fee = this.launchFee();
     const storage = this.contractStorage();
     if (!c || fee === null || storage === null) return null;
     const dev = this.devBuyNano() ?? 0n;
-    return fee + c.deployDeposit + storage + dev + feeOf(dev, c.tradeFeeBps);
+    return fee + c.deployDeposit + storage + PAIR_COST + dev + feeOf(dev, c.tradeFeeBps);
   });
 
   constructor() {
     effect(() => {
       this.network.network();
-      const address = this.fair.address();
+      const current = this.fair.current();
       untracked(() => {
         this.config.set(null);
         this.contractStorage.set(null);
-        if (address) void this.loadCosts();
+        this.error.set(null);
+        if (!current) return;
+        // Older contracts make the Dusa pool only at the move to Dusa, which a pool created
+        // before then can block for good (audit 2026-12-12, FL-1): no new launches there.
+        if (!poolAtLaunch(current))
+          this.error.set('New launches are paused until the new Fair Launch contract is live.');
+        else void this.loadCosts();
       });
     });
   }
 
   private async loadCosts(): Promise<void> {
     try {
-      const config = await this.fair.config();
-      // The token is deployed from the Launchpad's newest token template: its size is the cost.
-      const template = await this.launchpad.template(KIND_TOKEN);
-      if (template.version === 0) throw new Error('Token launches are not open yet.');
-      assertKnownTemplate(KIND_TOKEN, template.hash);
-      const code = await this.launchpad.templateCode(KIND_TOKEN, template.version);
+      const [config, code] = await Promise.all([this.fair.config(), this.fair.tokenCode()]);
+      // Every launch deploys the token code the contract holds: the newest RC-Meme the app has
+      // the source of, or nothing.
+      if (hex(await sha256(code)) !== newestMemeTemplate().hash)
+        throw new Error(
+          'Launches are paused: this Fair Launch deploys a token the app does not know.',
+        );
       this.config.set(config);
       this.contractStorage.set(StorageCost.smartContractDeploy(code.length));
     } catch (err) {
@@ -204,11 +216,12 @@ export class CreateFairLaunchPage {
     this.busy.set(true);
     this.error.set(null);
     try {
+      // The pool is sent the Factory's full allowance; what it doesn't use comes back.
       const result = await this.transactions.send({
         target,
         func: 'createLaunch',
         args,
-        coins: cost + CREATE_MARGIN,
+        coins: cost - PAIR_COST + CREATE_PAIR_COINS + CREATE_MARGIN,
       });
       const [id] = eventFields(result.events, 'LAUNCH_CREATED') ?? [];
       await this.router.navigate(id ? ['/launch', id] : ['/launch']);

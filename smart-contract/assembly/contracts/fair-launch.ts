@@ -1,31 +1,30 @@
 // RustCore Fair Launch — memecoins on a bonding curve that list themselves on Dusa.
 //
-// Anyone launches a token in one transaction, with no capital: the contract deploys it from the
-// RustCore Launchpad's own token template (same verified bytecode), holds the whole supply and
-// renounces the token's ownership. Nobody — the creator, the admin, this contract — can mint,
-// pause or change it.
+// Anyone launches a token in one transaction, with no capital: the contract deploys it from its
+// own token template, RC-Meme (rc-meme.ts), whose bytecode it received at deployment and can
+// never change, and holds the whole supply. The token has no owner: nobody — the creator, the
+// admin, this contract — can mint, pause or change it.
 //
 // The curve (lib/fairlaunch/curve.ts) sells 800 M of the 1 B tokens: the price rises with each
-// buy and falls with each sell. When the curve sells out it "graduates": the remaining 200 M
-// tokens and the raised MAS (minus a fee and the pool's costs) go into a new Dusa pool at the
-// curve's final price, and the pool's liquidity stays in this contract forever — there is no
+// buy and falls with each sell. The token's Dusa pool is created with the launch, empty, at the
+// price the curve will end at. Until the launch moves to Dusa, RC-Meme goes only to wallets and
+// to this contract, so nobody can trade in that pool or move its price (v1.0.0 created the pool
+// only at the end, and anyone could block that by creating it first at another price: audit of
+// 2026-12-12, FL-1). When the curve sells out it "graduates": this contract opens the token's
+// transfers and puts the remaining 200 M tokens and the raised MAS (minus a fee and the pool's
+// costs) into that pool, and the pool's liquidity stays in this contract forever — there is no
 // function to take it out.
 //
 // Graduation needs nobody: the buy that sells out the curve books a Massa deferred call to
 // `graduate` a few slots later (autonomous smart contract). If that call can't run, anyone may
-// call `graduate`, and keeps what the pool didn't use of the reserved costs.
+// call `graduate`, and keeps what the pool didn't use of the reserved costs. If a sold-out launch
+// still isn't on Dusa a week later, its curve reopens to sells, so nobody's MAS stays stuck.
 //
 // Money rules, as in the Launchpad (lib/launchpad/settlement.ts): every write pays its own
 // storage; the MAS in the curves is escrow — the admin can only withdraw the fees collected.
-// This contract has no upgrade function: its code can never change.
-import {
-  Args,
-  bytesToString,
-  bytesToU16,
-  bytesToU32,
-  stringToBytes,
-  u64ToBytes,
-} from '@massalabs/as-types';
+// The admin's settings can't name another Launchpad or other Dusa contracts than the ones set at
+// deployment. This contract has no upgrade function: its code can never change.
+import { Args, bytesToString, bytesToU16, stringToBytes, u64ToBytes } from '@massalabs/as-types';
 import {
   Address,
   Context,
@@ -42,20 +41,12 @@ import {
   generateEvent,
   getOriginOperationId,
   isDeployingContract,
+  sha256,
   transferCoins,
   validateAddress,
 } from '@massalabs/massa-as-sdk';
 import { u256 } from 'as-bignum/assembly';
-import {
-  FEES_KEY,
-  KIND_TOKEN,
-  LOCK_KEY,
-  symbolKey,
-  templateCodeKey,
-  templateHashKey,
-  templateVersionKey,
-  u64BE,
-} from '../lib/launchpad/keys';
+import { FEES_KEY, LOCK_KEY, symbolKey, u64BE } from '../lib/launchpad/keys';
 import { ProjectInfo } from '../lib/launchpad/records';
 import { assertInfo, assertName, assertSymbol, RESERVED_SYMBOLS } from '../lib/launchpad/rules';
 import { accruedFees, addFee, settle } from '../lib/launchpad/settlement';
@@ -80,7 +71,7 @@ import {
   Trade,
 } from '../lib/fairlaunch/records';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 const MAS: u64 = 1_000_000_000;
 export const MAX_TRADE_FEE_BPS: u16 = 200; // 2 %
@@ -103,9 +94,15 @@ export const CREATE_PAIR_COINS: u64 = 12 * MAS;
 export const POOL_HALF_WIDTH: i32 = 5;
 /** Storage sent with addLiquidityMAS for 11 bins: Dusa's estimate + 20 % (see app core/dusa). */
 export const ADD_LIQUIDITY_STORAGE: u64 = ((140_100_000 + 11 * 45_600_000) * 6) / 5;
-/** Kept from the raised MAS for the pool's costs; what they don't use goes to whoever graduates. */
-export const GRADUATION_RESERVE: u64 =
-  CREATE_PAIR_COINS + ADD_LIQUIDITY_STORAGE + TOKEN_TRANSFER_DEPOSIT;
+/**
+ * Kept from the raised MAS for the pool's costs; what they don't use goes to whoever graduates.
+ * The pool itself exists already: its creator paid it with the launch.
+ */
+export const GRADUATION_RESERVE: u64 = ADD_LIQUIDITY_STORAGE + TOKEN_TRANSFER_DEPOSIT;
+/** A sold-out launch not on Dusa this long after its last buy reopens to sells: 7 days. */
+export const EXIT_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/** RC-Meme, the only token template: its version number in the launch records. */
+export const TOKEN_TEMPLATE_VERSION: u32 = 1;
 /** The deferred graduation runs this many periods (16 s each) after the sell-out. */
 export const AUTO_GRADUATE_DELAY: u64 = 2;
 /** A deferred call costing more than this share of the raised MAS isn't booked. */
@@ -116,6 +113,11 @@ const ADMIN_KEY = stringToBytes('admin');
 const PENDING_ADMIN_KEY = stringToBytes('padm');
 const CONFIG_KEY = stringToBytes('cfg');
 const COUNT_KEY = stringToBytes('n');
+const FIRST_KEY = stringToBytes('first');
+const PREVIOUS_KEY = stringToBytes('prev');
+/** RC-Meme's bytecode, as given at deployment, and its sha256. */
+const TOKEN_CODE_KEY = stringToBytes('code');
+const TOKEN_HASH_KEY = stringToBytes('codeHash');
 const LAUNCH = stringToBytes('L:');
 const BY_TOKEN = stringToBytes('t:');
 const BY_SYMBOL = stringToBytes('s:');
@@ -144,15 +146,30 @@ function tradeKey(id: u64, index: u64): StaticArray<u8> {
 // ====                 DEPLOYMENT                 ==== //
 // ==================================================== //
 
-/** Args: config (FairConfig). The deployer becomes the admin. */
+/**
+ * Args: config (FairConfig), tokenCode (bytes: RC-Meme's bytecode, kept for good), firstId (u64:
+ * the first launch's id — after the previous contract's last, so an id names one launch across
+ * both), previous (string: the previous Fair Launch contract, whose symbols stay taken; '' for
+ * none). The deployer becomes the admin.
+ */
 export function constructor(binaryArgs: StaticArray<u8>): void {
   assert(isDeployingContract(), 'constructor can only run at deploy time');
-  const config = new Args(binaryArgs)
-    .nextSerializable<FairConfig>()
-    .expect('config is missing or invalid');
+  const args = new Args(binaryArgs);
+  const config = args.nextSerializable<FairConfig>().expect('config is missing or invalid');
+  const tokenCode = args.nextBytes().expect('tokenCode is missing or invalid');
+  const first = args.nextU64().expect('firstId is missing or invalid');
+  const prev = args.nextString().expect('previous is missing or invalid');
   _assertConfig(config);
+  assert(tokenCode.length > 0, 'The token code is empty');
+  assert(first > 0, 'The first launch id must be at least 1');
+  assert(prev.length == 0 || validateAddress(prev), 'Invalid previous Fair Launch address');
   Storage.set(ADMIN_KEY, stringToBytes(Context.caller().toString()));
   Storage.set(CONFIG_KEY, config.serialize());
+  Storage.set(TOKEN_CODE_KEY, tokenCode);
+  Storage.set(TOKEN_HASH_KEY, sha256(tokenCode));
+  Storage.set(FIRST_KEY, u64BE(first));
+  Storage.set(COUNT_KEY, u64BE(first - 1));
+  if (prev.length > 0) Storage.set(PREVIOUS_KEY, stringToBytes(prev));
   generateEvent('FAIR_LAUNCH_DEPLOYED');
 }
 
@@ -161,10 +178,11 @@ export function constructor(binaryArgs: StaticArray<u8>): void {
 // ==================================================== //
 
 /**
- * Deploys a token and opens its curve. Args: name, symbol (A-Z 0-9, free in the Launchpad and
- * here), info (ProjectInfo), devBuy (u64 nanoMAS the creator spends on the curve at once, 0 =
- * none), minTokens (u64, the least the dev buy must get). Coins: creation fee + storage + the
- * token's deposit + devBuy and its trade fee; the rest is refunded.
+ * Deploys a token, creates its Dusa pool and opens its curve. Args: name, symbol (A-Z 0-9, free in
+ * the Launchpad, here and in the previous Fair Launch), info (ProjectInfo), devBuy (u64 nanoMAS
+ * the creator spends on the curve at once, 0 = none), minTokens (u64, the least the dev buy must
+ * get). Coins: creation fee + storage + the token's deposit + the pool's storage (~9.4 MAS) +
+ * devBuy and its trade fee; the rest is refunded.
  */
 export function createLaunch(binaryArgs: StaticArray<u8>): void {
   const before = balance();
@@ -185,18 +203,20 @@ export function createLaunch(binaryArgs: StaticArray<u8>): void {
     assert(RESERVED_SYMBOLS[i] != symbol, 'This symbol is reserved');
   }
   assert(!Storage.has(ownSymbolKey(symbol)), 'This symbol is already taken');
+  if (Storage.has(PREVIOUS_KEY)) {
+    const prev = new Address(bytesToString(Storage.get(PREVIOUS_KEY)));
+    assert(!Storage.hasOf(prev, ownSymbolKey(symbol)), 'This symbol is already taken');
+  }
   const launchpad = new Address(config.launchpad);
   assert(!Storage.hasOf(launchpad, symbolKey(symbol)), 'This symbol is taken in the Launchpad');
   // The Launchpad's holder discount (holders of its membership collection) on the creation fee.
   const creator = Context.caller().toString();
   const discountBps = bytesToU16(call(launchpad, 'getHolderDiscount', new Args().add(creator), 0));
 
-  // The Launchpad's newest token template: the same bytecode, version and hash it launches.
-  const versionKey = templateVersionKey(KIND_TOKEN);
-  assert(Storage.hasOf(launchpad, versionKey), 'The Launchpad has no token template');
-  const version = bytesToU32(Storage.getOf(launchpad, versionKey));
+  // RC-Meme, with the whole supply here and transfers locked until the launch moves to Dusa.
   const self = Context.callee();
-  const token = createSC(Storage.getOf(launchpad, templateCodeKey(KIND_TOKEN, version)));
+  Storage.set(LOCK_KEY, new StaticArray<u8>(0));
+  const token = createSC(Storage.get(TOKEN_CODE_KEY));
   call(
     token,
     'constructor',
@@ -205,14 +225,25 @@ export function createLaunch(binaryArgs: StaticArray<u8>): void {
       .add(symbol)
       .add(TOKEN_DECIMALS)
       .add(u256.fromU64(TOTAL_SUPPLY))
-      .add(self.toString())
-      .add(false) // mintable
-      .add(u256.Zero)
-      .add(false) // burnable
-      .add(false), // mutable
+      .add(self.toString()),
     config.deployDeposit,
   );
-  call(token, 'renounceOwnership', new Args(), 0);
+  // Its Dusa pool, empty, at the price planned for the graduation. Nobody can create it before
+  // us (the token didn't exist), and nobody but us can put the token in it until then.
+  const binStep = config.binSteps[0];
+  call(
+    new Address(config.dusaRouter),
+    'createLBPair',
+    new Args()
+      .add(token.toString())
+      .add(config.wmas)
+      .add(_poolId(config.targetMas, config.graduationFeeBps, binStep))
+      .add(binStep),
+    CREATE_PAIR_COINS,
+  );
+  const pair = _findPair(config, token.toString(), binStep);
+  assert(pair.length > 0, 'Dusa did not create the pool');
+  Storage.del(LOCK_KEY);
 
   const id = _count() + 1;
   Storage.set(COUNT_KEY, u64BE(id));
@@ -223,13 +254,15 @@ export function createLaunch(binaryArgs: StaticArray<u8>): void {
     Context.timestamp(),
     name,
     symbol,
-    version,
-    Storage.getOf(launchpad, templateHashKey(KIND_TOKEN, version)),
+    TOKEN_TEMPLATE_VERSION,
+    Storage.get(TOKEN_HASH_KEY),
     virtualMasFor(config.targetMas),
     config.targetMas,
     config.tradeFeeBps,
     config.graduationFeeBps,
   );
+  launch.pair = pair;
+  launch.binStep = binStep;
   launch.info = info;
   launch.sellOutFrom = launch.createdAt + config.minCurveMs;
   Storage.set(tokenKey(launch.token), u64BE(id));
@@ -276,7 +309,9 @@ export function buy(binaryArgs: StaticArray<u8>): void {
 /**
  * Sells back to the curve. The seller first calls increaseAllowance(this contract, tokens) on
  * the token. Args: id (u64), tokens (u64 smallest units), minMas (u64, the least accepted after
- * the fee). Coins: 0.01 MAS for the token transfer; the rest is refunded.
+ * the fee). Coins: 0.01 MAS for the token transfer; the rest is refunded. A sold-out launch
+ * takes sells again once EXIT_DELAY_MS has passed without its graduation: the first one reopens
+ * its curve.
  */
 export function sell(binaryArgs: StaticArray<u8>): void {
   const before = balance();
@@ -285,6 +320,10 @@ export function sell(binaryArgs: StaticArray<u8>): void {
   const launch = _load(args.nextU64().expect('id is missing or invalid'));
   const tokens = args.nextU64().expect('tokens is missing or invalid');
   const minMas = args.nextU64().expect('minMas is missing or invalid');
+  if (launch.state == STATE_COMPLETE) {
+    assert(_exitOpen(launch), 'The curve has sold out: it is moving to Dusa');
+    _reopen(launch);
+  }
   assert(launch.state == STATE_TRADING, 'The curve has sold out: trade on Dusa');
   assert(tokens > 0, 'Sell more than zero tokens');
   assert(tokens <= launch.sold, 'More than the curve has sold');
@@ -300,12 +339,14 @@ export function sell(binaryArgs: StaticArray<u8>): void {
   _recordTrade(launch, seller, false, gross, tokens);
   _save(launch);
 
+  Storage.set(LOCK_KEY, new StaticArray<u8>(0));
   call(
     new Address(launch.token),
     'transferFrom',
     new Args().add(seller).add(Context.callee().toString()).add(u256.fromU64(tokens)),
     TOKEN_TRANSFER_DEPOSIT,
   );
+  Storage.del(LOCK_KEY);
   transferCoins(new Address(seller), net);
   addFee(fee);
   _tradeEvent(launch, seller, false, gross, tokens);
@@ -350,12 +391,14 @@ function _buy(
   }
   _recordTrade(launch, buyer, true, quote.mas, quote.tokens);
   _save(launch);
+  Storage.set(LOCK_KEY, new StaticArray<u8>(0));
   call(
     new Address(launch.token),
     'transfer',
     new Args().add(buyer).add(u256.fromU64(quote.tokens)),
     TOKEN_TRANSFER_DEPOSIT,
   );
+  Storage.del(LOCK_KEY);
   _tradeEvent(launch, buyer, true, quote.mas, quote.tokens);
   return new BuyResult(quote.mas, fee, autoFee);
 }
@@ -375,6 +418,31 @@ function _recordTrade(launch: Launch, who: string, isBuy: bool, mas: u64, tokens
   );
   Storage.set(tradeKey(launch.id, launch.trades), trade.serialize());
   launch.trades += 1;
+}
+
+/** When the curve sold out: the time of its last trade, the buy that took its last unit. */
+function _soldOutAt(launch: Launch): u64 {
+  return new Args(Storage.get(tradeKey(launch.id, launch.trades - 1)))
+    .nextSerializable<Trade>()
+    .expect('trade is unreadable').time;
+}
+
+/** A sold-out launch still not on Dusa EXIT_DELAY_MS after it sold out takes sells again. */
+function _exitOpen(launch: Launch): bool {
+  return (
+    launch.state == STATE_COMPLETE && Context.timestamp() >= _soldOutAt(launch) + EXIT_DELAY_MS
+  );
+}
+
+/**
+ * Back to trading. The deferred call booked at the sell-out was paid from the curve's MAS: it
+ * leaves the curve's books too, so the curve never owes more than it holds.
+ */
+function _reopen(launch: Launch): void {
+  launch.state = STATE_TRADING;
+  launch.masIn -= launch.autoFee;
+  launch.autoFee = 0;
+  generateEvent(createEvent('LAUNCH_REOPENED', [launch.id.toString()]));
 }
 
 /** Books the deferred call that graduates the launch; returns its price (0 when not booked). */
@@ -418,10 +486,10 @@ function _tradeEvent(launch: Launch, who: string, isBuy: bool, mas: u64, tokens:
 /**
  * Moves a sold-out launch to Dusa. Args: id (u64). Anyone may call it (the deferred call does);
  * the caller keeps what the pool's reserved costs didn't use (the fees get it when the deferred
- * call graduates the launch). The pool gets POOL_TOKENS and the
- * raised MAS minus the graduation fee, the deferred call's price and GRADUATION_RESERVE, at the
- * bin of that price, in the first bin step of the config whose pool is free (or already at that
- * price). Its liquidity is held by this contract, which can never remove it.
+ * call graduates the launch). Opens the token's transfers, then gives the launch's pool
+ * POOL_TOKENS and the raised MAS minus the graduation fee, the deferred call's price and
+ * GRADUATION_RESERVE, around the bin the pool was created at. Its liquidity is held by this
+ * contract, which can never remove it.
  */
 export function graduate(binaryArgs: StaticArray<u8>): void {
   const before = balance();
@@ -435,64 +503,38 @@ export function graduate(binaryArgs: StaticArray<u8>): void {
   assert(budget > GRADUATION_RESERVE, 'Too little MAS for a pool');
   const poolMas = budget - GRADUATION_RESERVE;
 
-  // Pick the bin step: no pool yet, or a pool already at the right price.
-  let binStep: u32 = 0;
-  let pair = '';
-  let activeId: u32 = 0;
-  for (let i = 0; i < config.binSteps.length; i++) {
-    const step = config.binSteps[i];
-    const id = binForPrice(poolMas, POOL_TOKENS, step);
-    const existing = _findPair(config, launch.token, step);
-    if (existing.length == 0) {
-      binStep = step;
-      activeId = id;
-      break;
-    }
-    const current = _activeId(existing);
-    if (current + 1 >= id && current <= id + 1) {
-      binStep = step;
-      pair = existing;
-      activeId = current;
-      break;
-    }
-  }
-  assert(binStep > 0, 'Every Dusa pool for this token is at another price');
+  // The pool was created with the launch, at the bin planned then. RC-Meme kept every contract
+  // but this one from receiving the token, so nobody could trade in the pool and move it; if it
+  // moved anyway, adding the liquidity at another price would hand it to whoever moved it:
+  // refuse, and the launch's sells reopen after EXIT_DELAY_MS.
+  const activeId = _poolId(launch.targetMas, launch.graduationFeeBps, launch.binStep);
+  assert(_activeId(launch.pair) == activeId, 'The Dusa pool is not at the launch price');
 
   const token = new Address(launch.token);
-  const router = new Address(config.dusaRouter);
   Storage.set(LOCK_KEY, new StaticArray<u8>(0));
+  call(token, 'openTransfers', new Args(), 0);
   call(
     token,
     'increaseAllowance',
     new Args().add(config.dusaRouter).add(u256.fromU64(POOL_TOKENS)),
     TOKEN_TRANSFER_DEPOSIT,
   );
-  if (pair.length == 0) {
-    call(
-      router,
-      'createLBPair',
-      new Args().add(launch.token).add(config.wmas).add(activeId).add(binStep),
-      CREATE_PAIR_COINS,
-    );
-    pair = _findPair(config, launch.token, binStep);
-    assert(pair.length > 0, 'Dusa did not create the pool');
-  }
   call(
-    router,
+    new Address(config.dusaRouter),
     'addLiquidityMAS',
-    _addLiquidityArgs(launch, config, binStep, activeId, poolMas),
+    _addLiquidityArgs(launch, config, launch.binStep, activeId, poolMas),
     ADD_LIQUIDITY_STORAGE + poolMas,
   );
   Storage.del(LOCK_KEY);
 
   launch.state = STATE_GRADUATED;
-  launch.pair = pair;
-  launch.binStep = binStep;
   launch.graduatedAt = Context.timestamp();
   launch.masIn = 0;
   _save(launch);
   addFee(graduationFee);
-  generateEvent(createEvent('LAUNCH_GRADUATED', [launch.id.toString(), pair, binStep.toString()]));
+  generateEvent(
+    createEvent('LAUNCH_GRADUATED', [launch.id.toString(), launch.pair, launch.binStep.toString()]),
+  );
   // `budget` leaves the escrow: the pool and its costs; what they didn't use is refunded.
   if (Context.caller() == Context.callee()) {
     // Our own deferred call: a refund would go back to this contract and sit in no account, so
@@ -539,7 +581,7 @@ function _addLiquidityArgs(
   distX[bins - 1] = u256.fromU64(distX[bins - 1].toU64() + DISTRIBUTION_ONE - sumX);
   distY[0] = u256.fromU64(distY[0].toU64() + DISTRIBUTION_ONE - sumY);
 
-  // Our own new pool: 1 % slippage on the amounts is only rounding room.
+  // Our own pool, untouched until now: 1 % slippage on the amounts is only rounding room.
   const minX = POOL_TOKENS - POOL_TOKENS / 100;
   const minY = poolMas - poolMas / 100;
   return new Args()
@@ -551,13 +593,23 @@ function _addLiquidityArgs(
     .add(u256.fromU64(minX))
     .add(u256.fromU64(minY))
     .add(u64(activeId))
-    .add(u64(1)) // idSlippage
+    .add(u64(0)) // idSlippage: the pool can't have moved (see graduate)
     .add(deltaIds)
     .add(distX)
     .add(distY)
     .add(Context.callee().toString()) // the liquidity stays here, for good
     .add(Context.timestamp() + 60 * 60 * 1000)
     .add(ADD_LIQUIDITY_STORAGE);
+}
+
+/**
+ * The bin a launch's pool is created at: the price the pool would get from a curve sold out at
+ * exactly its target, before the deferred call's price (unknown until then, ~10 MAS: a fraction
+ * of a bin on a real target). The record holds every input, so graduate finds it again.
+ */
+function _poolId(targetMas: u64, graduationFeeBps: u16, binStep: u32): u32 {
+  const poolMas = targetMas - feeOf(targetMas, graduationFeeBps) - GRADUATION_RESERVE;
+  return binForPrice(poolMas, POOL_TOKENS, binStep);
 }
 
 /** The token/WMAS pair at `binStep` on Dusa's factory, or ''. */
@@ -589,7 +641,11 @@ function _activeId(pair: string): u32 {
 // ====                    ADMIN                   ==== //
 // ==================================================== //
 
-/** Args: config (FairConfig). Launches already created keep their fees and target. */
+/**
+ * Args: config (FairConfig). Launches already created keep their fees, target and pool. The
+ * Launchpad and Dusa addresses stay the ones set at deployment: a graduation hands the raised MAS
+ * to the Dusa router, so no setting may name another one.
+ */
 export function setConfig(binaryArgs: StaticArray<u8>): void {
   const before = balance();
   _onlyAdmin();
@@ -597,6 +653,14 @@ export function setConfig(binaryArgs: StaticArray<u8>): void {
     .nextSerializable<FairConfig>()
     .expect('config is missing or invalid');
   _assertConfig(config);
+  const current = _config();
+  assert(
+    config.launchpad == current.launchpad &&
+      config.dusaRouter == current.dusaRouter &&
+      config.dusaFactory == current.dusaFactory &&
+      config.wmas == current.wmas,
+    'The Launchpad and Dusa addresses are fixed at deployment',
+  );
   Storage.set(CONFIG_KEY, config.serialize());
   generateEvent('CONFIG_UPDATED');
   settle(before, 0);
@@ -679,9 +743,31 @@ export function fees(_: StaticArray<u8>): StaticArray<u8> {
   return new Args().add(accruedFees()).serialize();
 }
 
-/** Launches created so far (u64); ids run 1..count. */
+/** The newest launch id (u64); ids run firstId..count, and count is firstId − 1 before any. */
 export function count(_: StaticArray<u8>): StaticArray<u8> {
   return new Args().add(_count()).serialize();
+}
+
+/** The first launch id here (u64): the ids before it belong to the previous contract. */
+export function firstId(_: StaticArray<u8>): StaticArray<u8> {
+  return new Args().add(_firstId()).serialize();
+}
+
+/** The previous Fair Launch contract, as bytes; empty when there is none. */
+export function previous(_: StaticArray<u8>): StaticArray<u8> {
+  return Storage.has(PREVIOUS_KEY) ? Storage.get(PREVIOUS_KEY) : [];
+}
+
+/**
+ * The token every launch gets. Returns Args: template (string), version (u32), sha256 of the
+ * bytecode (bytes). The bytecode itself is this contract's `code` storage entry.
+ */
+export function tokenTemplate(_: StaticArray<u8>): StaticArray<u8> {
+  return new Args()
+    .add('RC-Meme')
+    .add(TOKEN_TEMPLATE_VERSION)
+    .add(Storage.get(TOKEN_HASH_KEY))
+    .serialize();
 }
 
 /** Args: id (u64). Returns the Launch record. */
@@ -705,9 +791,10 @@ export function getLaunches(binaryArgs: StaticArray<u8>): StaticArray<u8> {
   let limit = args.nextU32().expect('limit is missing or invalid');
   if (limit > MAX_PAGE) limit = MAX_PAGE;
   const total = _count();
+  const first = _firstId();
   let id = from == 0 || from > total + 1 ? total : from - 1;
   const out: Launch[] = [];
-  while (id > 0 && u32(out.length) < limit) {
+  while (id >= first && u32(out.length) < limit) {
     out.push(_load(id));
     id--;
   }
@@ -765,14 +852,19 @@ export function quoteBuyOf(binaryArgs: StaticArray<u8>): StaticArray<u8> {
     .serialize();
 }
 
-/** What a sell would pay now. Args: id (u64), tokens (u64). Returns mas after fee, fee (u64). */
+/**
+ * What a sell would pay now. Args: id (u64), tokens (u64). Returns mas after fee, fee (u64). A
+ * sold-out launch is quoted once its sells reopen (as the reopening sell does: without the
+ * deferred call's price, see _reopen).
+ */
 export function quoteSellOf(binaryArgs: StaticArray<u8>): StaticArray<u8> {
   const args = new Args(binaryArgs);
   const launch = _load(args.nextU64().expect('id is missing or invalid'));
   const tokens = args.nextU64().expect('tokens is missing or invalid');
-  if (launch.state != STATE_TRADING || tokens > launch.sold)
-    return new Args().add(u64(0)).add(u64(0)).serialize();
-  const gross = quoteSell(launch.virtualMas, launch.masIn, launch.sold, tokens);
+  const open = launch.state == STATE_TRADING || _exitOpen(launch);
+  if (!open || tokens > launch.sold) return new Args().add(u64(0)).add(u64(0)).serialize();
+  const masIn = launch.state == STATE_COMPLETE ? launch.masIn - launch.autoFee : launch.masIn;
+  const gross = quoteSell(launch.virtualMas, masIn, launch.sold, tokens);
   const fee = feeOf(gross, launch.tradeFeeBps);
   return new Args()
     .add(gross - fee)
@@ -825,7 +917,11 @@ function _notLocked(): void {
 }
 
 function _count(): u64 {
-  return Storage.has(COUNT_KEY) ? _u64(Storage.get(COUNT_KEY)) : 0;
+  return _u64(Storage.get(COUNT_KEY));
+}
+
+function _firstId(): u64 {
+  return _u64(Storage.get(FIRST_KEY));
 }
 
 function _load(id: u64): Launch {

@@ -747,7 +747,7 @@
     }
   }
 
-  @if (fair.address()) {
-    <app-fair-launch-admin />
+  @for (contract of fair.contracts(); track contract.address) {
+    <app-fair-launch-admin [contract]="contract" />
   }
 </section>

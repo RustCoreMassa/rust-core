@@ -4,18 +4,33 @@
 //   cp .env.example .env          # PRIVATE_KEY of the deployer (becomes the Fair Launch admin)
 //   npm run deploy:fair-launch    # buildnet; NETWORK=mainnet npm run deploy:fair-launch for mainnet
 //
-// It launches tokens from the RustCore Launchpad's own token template, so it needs the Launchpad
-// of that network (LAUNCHPAD=<address>, default: the one the app uses). Dusa's addresses and bin
-// steps come from the app's network config. Fees and the target come from .env (buildnet
-// defaults below). The result is written to deployments/fair-launch-<network>.json (an existing
-// file is never overwritten); copy the address into `fairLaunchAddress` in
-// src/app/core/network/networks.ts.
+// Every launch deploys RC-Meme (build/rc-meme.wasm, which the contract keeps: run `npm run build`
+// and `npm run check:templates` first) and creates its Dusa pool at once. It checks symbols and
+// holder discounts with the RustCore Launchpad of that network (LAUNCHPAD=<address>, default: the
+// one the app uses). Dusa's addresses and bin steps come from the app's network config. Fees and
+// the target come from .env (buildnet defaults below).
+//
+// Launch ids go on from the previous Fair Launch (PREVIOUS_FAIR_LAUNCH=<address>, default: the
+// newest one in the app's network config; PREVIOUS_FAIR_LAUNCH=none for the first contract), which
+// must take no new launch any more: paused, or a creation fee of at least 1 000 000 MAS (its
+// sells and buys go on). The result is written to deployments/fair-launch-<network>.json (an
+// existing file is never overwritten: move the old one to deployments/history/ first); then put
+// the contract first in `fairLaunches` in src/app/core/network/networks.ts.
 import 'dotenv/config';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
-import { Account, Args, JsonRpcProvider, Mas, SmartContract } from '@massalabs/massa-web3';
+import { createHash } from 'crypto';
+import {
+  Account,
+  Args,
+  JsonRpcProvider,
+  Mas,
+  SmartContract,
+  StorageCost,
+} from '@massalabs/massa-web3';
 import { getScByteCode } from './utils';
 import { NETWORKS } from '../../src/app/core/network/networks';
 import { FairConfig, readFairConfig, writeFairConfig } from '../../src/app/core/fairlaunch/records';
+import { newestMemeTemplate } from '../../src/app/core/launchpad/templates';
 
 const network = process.env['NETWORK'] === 'mainnet' ? 'mainnet' : 'buildnet';
 const mas = (name: string, fallback: string) => Mas.fromString(process.env[name] ?? fallback);
@@ -55,6 +70,12 @@ const config: FairConfig = {
 const file = `deployments/fair-launch-${network}.json`;
 if (existsSync(file)) throw new Error(`${file} exists: move it to deployments/history/ first.`);
 
+// The token every launch gets: the newest RC-Meme the app knows, nothing else.
+const tokenCode = getScByteCode('build', 'rc-meme.wasm');
+const tokenHash = createHash('sha256').update(tokenCode).digest('hex');
+if (tokenHash !== newestMemeTemplate().hash)
+  throw new Error(`build/rc-meme.wasm (${tokenHash}) is not the newest RC-Meme the app knows`);
+
 const account = await Account.fromEnv();
 const provider =
   network === 'mainnet' ? JsonRpcProvider.mainnet(account) : JsonRpcProvider.buildnet(account);
@@ -62,10 +83,36 @@ const admin = account.address.toString();
 console.log(`Network ${network}, admin ${admin}, Launchpad ${launchpad}`);
 console.log(`Balance before: ${Mas.toString(await provider.balance(false))} MAS`);
 
+// The previous contract: its last id is ours − 1, and it must take no new launch any more, or
+// two launches could get the same id.
+const previousEnv = process.env['PREVIOUS_FAIR_LAUNCH'];
+const previous = previousEnv === 'none' ? '' : (previousEnv ?? net.fairLaunches[0]?.address ?? '');
+let firstId = 1n;
+if (previous) {
+  const read = async (func: string) => {
+    const r = await provider.readSC({ target: previous, func, parameter: new Args() });
+    if (r.info.error) throw new Error(`${previous}.${func}: ${r.info.error}`);
+    return r.value;
+  };
+  const old = readFairConfig(new Args(await read('config')));
+  if (!old.paused && old.creationFee < Mas.fromString('1000000'))
+    throw new Error(
+      `The previous Fair Launch ${previous} still takes launches: raise its creation fee to ` +
+        'at least 1 000 000 MAS (or pause it) first.',
+    );
+  firstId = new Args(await read('count')).nextU64() + 1n;
+  console.log(`Previous Fair Launch ${previous}: launches up to #${firstId - 1n}, closed ✓`);
+}
+
 const code = getScByteCode('build', 'fair-launch.wasm');
-console.log(`Deploying fair-launch.wasm (${code.length} bytes)…`);
-const contract = await SmartContract.deploy(provider, code, writeFairConfig(new Args(), config), {
-  coins: Mas.fromString('0.1'), // constructor storage (config, admin)
+console.log(`Deploying fair-launch.wasm (${code.length} bytes), first launch id ${firstId}…`);
+const args = writeFairConfig(new Args(), config)
+  .addUint8Array(tokenCode)
+  .addU64(firstId)
+  .addString(previous);
+const contract = await SmartContract.deploy(provider, code, args, {
+  // Constructor storage: the token code and its hash, the config, admin and counters.
+  coins: StorageCost.datastoreEntry('code', tokenCode) + Mas.fromString('0.2'),
   waitFinalExecution: true,
 });
 console.log(`Fair Launch deployed at ${contract.address}`);
@@ -77,7 +124,17 @@ if (onChain.targetMas !== config.targetMas || onChain.launchpad !== launchpad)
 const adminOnChain = new TextDecoder().decode((await contract.read('admin')).value);
 if (adminOnChain !== admin) throw new Error(`Admin on-chain is ${adminOnChain}`);
 const version = new TextDecoder().decode((await contract.read('version')).value);
-console.log(`Version ${version}, admin ✓, config ✓`);
+const template = new Args((await contract.read('tokenTemplate')).value);
+const [templateName, templateVersion] = [template.nextString(), template.nextU32()];
+const hashOnChain = Buffer.from(template.nextUint8Array()).toString('hex');
+if (hashOnChain !== tokenHash) throw new Error(`Token code hash on-chain is ${hashOnChain}`);
+const firstOnChain = new Args((await contract.read('firstId')).value).nextU64();
+const count = new Args((await contract.read('count')).value).nextU64();
+if (firstOnChain !== firstId || count !== firstId - 1n)
+  throw new Error(`firstId ${firstOnChain}, count ${count} on-chain`);
+console.log(
+  `Version ${version}, admin ✓, config ✓, ${templateName} v${templateVersion} ✓, ids from #${firstId} ✓`,
+);
 
 mkdirSync('deployments', { recursive: true });
 writeFileSync(
@@ -90,6 +147,9 @@ writeFileSync(
       admin,
       deployedAt: new Date().toISOString(),
       bytes: code.length,
+      firstId: Number(firstId),
+      previous: previous || null,
+      tokenTemplate: { name: templateName, version: Number(templateVersion), sha256: tokenHash },
       config: {
         ...config,
         creationFee: Mas.toString(config.creationFee),
@@ -104,4 +164,7 @@ writeFileSync(
     2,
   ) + '\n',
 );
-console.log(`Saved ${file}. Now set fairLaunchAddress in src/app/core/network/networks.ts.`);
+console.log(
+  `Saved ${file}. Now put { address: '${contract.address}', firstId: ${firstId}n, version: ` +
+    `'${version}' } first in fairLaunches (src/app/core/network/networks.ts).`,
+);

@@ -11,11 +11,13 @@ Launchpad contract version it works with.
 
 ## [1.11.0] — 2026-12-12
 
-Works with the Launchpad contract **v1.8.0** and the Fair Launch contract **v1.0.0**, both live on
-mainnet, unchanged. New token template **RC-Token v2** (audit 2026-11-05 #6): its admin uploads it
-on each Launchpad (Admin → Templates), and until then the app keeps token launches and Fair
-launches waiting there. The RustCore API 1.3.0 serves what the app falls back on. Fixes from the
-2026-11-05 audit: findings #3, #6, #10, #12 and #13.
+Works with the Launchpad contract **v1.8.0** (live on mainnet, unchanged) and the Fair Launch
+contracts **v1.0.0** (live on mainnet: its launches keep trading there) and **v1.1.0** (new: it
+takes the next launches). New token template **RC-Token v2** (audit 2026-11-05 #6): its admin
+uploads it on each Launchpad (Admin → Templates), and until then the app keeps token launches
+waiting there. The RustCore API 1.3.0 serves what the app falls back on, for both Fair Launch
+contracts. Fixes from the 2026-11-05 audit: findings #3, #6, #10, #12 and #13; from the
+2026-12-12 audit: FL-1 and FL-2 for new launches, and UI-2.
 
 ### Added
 
@@ -34,6 +36,11 @@ launches waiting there. The RustCore API 1.3.0 serves what the app falls back on
   seven tokens with a value, the smallest fold into one grey "Other" segment.
 - Development builds only: /me?demo shows My Balance with made-up holdings, to see the ring
   without a wallet. `npm run smoke` fails if they ever reach the published build.
+- **Fair Launch v1.1.0**, a new contract for the next launches (v1.0.0 can't be upgraded: its
+  launches keep trading there, and its launch fee is set out of reach so it takes no new one).
+  Launch ids go on from one contract to the next; the app reads every Fair Launch contract
+  listed for the network, newest first, each launch from the contract that holds it. What
+  changes, see Security and docs/FAIR_LAUNCH.md ("Versions").
 
 ### Changed
 
@@ -49,6 +56,14 @@ launches waiting there. The RustCore API 1.3.0 serves what the app falls back on
   Checks before a transaction (import, presale creation) stay on the chain only.
 - My dashboard: the tabs are now My Balance, My NFTs, Tokens, Collections, Listings, Presales,
   and the page opens on My Balance; its title is "My dashboard", like the menu entry.
+- Fair launch pages: a launch's token source is named from its code's hash (RC-Meme v1, or the
+  RC-Token version for v1.0.0 launches; "Unknown code, no RustCore source" otherwise — finding
+  UI-2 of the 2026-12-12 audit). On v1.1.0 launches the page says the token goes to wallets only
+  until the move to Dusa, links the Dusa pool only once it trades there, and on a sold-out launch
+  still not on Dusa says when its sells reopen, then shows the sell form. The launch form counts
+  the pool's storage (~9.4 MAS) in the cost, and says new launches are paused while the network's
+  newest Fair Launch contract is a v1.0.0. /admin shows one card per Fair Launch contract, with
+  the range of launch ids it holds.
 - My dashboard: My NFTs shows a card per NFT — its image on top, then its name, its collection
   and the start of its description (24 at a time, "Show more" for the rest) — and Collections a
   card per collection: its banner on top (its logo when it has none), then its name, the start of
@@ -74,12 +89,27 @@ launches waiting there. The RustCore API 1.3.0 serves what the app falls back on
 
 ### Security
 
-- **RC-Token v2**, the token template of new launches and of Fair launch memecoins: every address
-  a call names — recipient, owner, spender — must be a valid address. v1 took any text, the empty
-  address too, and the standard's allowance key could then be shared by two different allowances
-  (audit 2026-11-05 #6). Tokens already launched keep their code. Its source ships for "Download
-  original code" like v1's. The app launches only from v2: on a Launchpad still holding v1,
-  token launches and Fair launches wait until the admin uploads v2 (Admin → Templates).
+- **RC-Token v2**, the token template of new launches: every address a call names — recipient,
+  owner, spender — must be a valid address. v1 took any text, the empty address too, and the
+  standard's allowance key could then be shared by two different allowances (audit 2026-11-05
+  #6). Tokens already launched keep their code. Its source ships for "Download original code"
+  like v1's. The app launches only from v2: on a Launchpad still holding v1, token launches wait
+  until the admin uploads v2 (Admin → Templates).
+- **Fair Launch v1.1.0** (audit 2026-12-12, FL-1 and FL-2): on v1.0.0 anyone could create a
+  launch token's Dusa pools in advance, at a wrong price, on every bin step, for a few MAS each;
+  the sold-out launch then could never move to Dusa, and its curve took no sells. v1.1.0 creates
+  the pool itself, empty, in the launch's own transaction, at the price the curve will end at
+  (its creator pays its storage, ~9.4 MAS), and its token, **RC-Meme v1**, goes only to wallets
+  and to the Fair Launch contract until the graduation opens its transfers: no contract, so no
+  pool, can receive it before, and nobody can trade in the pool or move its price. The
+  graduation checks the pool is still at that price. If a sold-out launch still isn't on Dusa
+  7 days later, its curve takes sells again. RC-Meme (RC-Token v2 cut down: fixed supply, no
+  owner) is kept in the contract from its deployment, so the Launchpad's admin can no longer
+  change what Fair launches deploy; buys and sells hold a lock; the settings can't name another
+  Launchpad or other Dusa contracts. RC-Meme's source ships with the app
+  (`public/templates/rc-meme/v1`, rebuilt to the same bytes by `npm run check:templates`), and
+  `rc-meme.wasm` with the release's contracts; `npm run verify` compares the newest Fair Launch
+  contract and its token code with the build.
 - Release workflow in two jobs (audit 2026-11-05 #3): the checks, tests and builds run with a
   token that can only read, and a separate job, with no checkout and no npm, is the only one that
   can publish the release. A new CI workflow runs the app's and the contracts' tests and builds on

@@ -49,6 +49,7 @@ import {
   readTradeList,
 } from '../../src/app/core/fairlaunch/records';
 import { candles } from '../../src/app/core/fairlaunch/chart';
+import { CREATE_PAIR_COINS } from '../../src/app/core/dusa/dusa';
 
 if (process.env['NETWORK'] === 'mainnet') throw new Error('Load tests run on buildnet only');
 const TRADES = Number(process.env['TRADES'] ?? '1000');
@@ -147,8 +148,9 @@ const tokenBalance = async (token: string, holder: string) =>
 
 async function rest(): Promise<bigint> {
   const count = new Args(await read(FAIR, 'count')).nextU64();
+  const first = new Args(await read(FAIR, 'firstId')).nextU64();
   let escrow = 0n;
-  for (let id = 1n; id <= count; id++) {
+  for (let id = first; id <= count; id++) {
     const l = await getLaunch(id);
     if (l.state === STATE_TRADING) escrow += l.masIn;
     else if (l.state === STATE_COMPLETE) escrow += l.masIn - l.autoFee;
@@ -210,17 +212,8 @@ if (process.env['SWEEP']) {
 
 // ---- the launch -------------------------------------------------------------------------------
 const config = readFairConfig(new Args(await read(FAIR, 'config')));
-const [versionBytes] = await provider.readStorage(
-  config.launchpad,
-  [new Uint8Array([...new TextEncoder().encode('tplv:'), 0])],
-  false,
-);
-const tplVersion = new DataView(new Uint8Array(versionBytes!).buffer).getUint32(0, true);
-const [code] = await provider.readStorage(
-  config.launchpad,
-  [new Uint8Array([...new TextEncoder().encode('tpl:'), 0, 0, 0, 0, tplVersion])],
-  false,
-);
+// Every launch deploys the contract's own RC-Meme and creates its Dusa pool.
+const [code] = await provider.readStorage(FAIR, [new TextEncoder().encode('code')], false);
 const rest0 = await rest();
 const fees0 = await fees();
 const mainBefore = await provider.balance(false);
@@ -244,6 +237,7 @@ const created = await call(
   config.creationFee +
     config.deployDeposit +
     StorageCost.smartContractDeploy(code!.length) +
+    CREATE_PAIR_COINS +
     CREATE_MARGIN,
 );
 if (!created.ok) throw new Error(`createLaunch failed: ${created.reason}`);

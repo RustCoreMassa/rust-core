@@ -347,7 +347,7 @@ export class DashboardPage {
   private async loadBalances(address: string, run: number): Promise<void> {
     try {
       const [launches] = await Promise.all([
-        this.fairLaunch.address()
+        this.fairLaunch.contracts().length
           ? this.api
               .or(
                 'fair launches',

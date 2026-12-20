@@ -9,24 +9,29 @@ import {
   writeFairConfig,
 } from './records';
 import { CURVE_TOKENS, quoteBuy } from './curve';
+import { hex } from '../launchpad/records';
 
 // Written by the contract's own code (smart-contract/assembly/__tests__/fair-launch.spec.ts,
-// "Encoding for the app"): a launch with a 5 MAS dev buy, the test config and the launch's trade
-// history (the dev buy). If the app and the contract ever disagree on the encoding, these tests
-// fail.
+// "Encoding for the app", Fair Launch v1.1.0): a launch with a 5 MAS dev buy, the test config and
+// the launch's trade history (the dev buy). If the app and the contract ever disagree on the
+// encoding, these tests fail.
 const CONTRACT_LAUNCH = new Uint8Array([
-  1, 0, 0, 0, 0, 0, 0, 0, 53, 0, 0, 0, 65, 83, 52, 98, 98, 85, 88, 86, 109, 107, 87, 75, 78, 67,
-  101, 101, 103, 88, 103, 107, 116, 99, 116, 57, 119, 51, 52, 120, 103, 101, 69, 90, 113, 85, 103,
-  116, 81, 65, 84, 119, 114, 54, 67, 76, 77, 101, 52, 52, 101, 121, 90, 97, 113, 51, 0, 0, 0, 65,
-  85, 49, 50, 66, 113, 90, 69, 81, 54, 115, 66, 121, 104, 82, 76, 121, 69, 117, 102, 48, 89, 98, 81,
+  1, 0, 0, 0, 0, 0, 0, 0, 53, 0, 0, 0, 65, 83, 53, 118, 75, 114, 51, 119, 119, 78, 51, 83, 53, 102,
+  56, 109, 77, 111, 75, 66, 112, 55, 98, 80, 107, 100, 122, 103, 85, 51, 106, 72, 100, 112, 105, 52,
+  102, 111, 49, 49, 121, 121, 50, 52, 51, 107, 50, 103, 83, 122, 122, 120, 77, 51, 0, 0, 0, 65, 85,
+  49, 50, 66, 113, 90, 69, 81, 54, 115, 66, 121, 104, 82, 76, 121, 69, 117, 102, 48, 89, 98, 81,
   109, 99, 70, 50, 80, 115, 68, 100, 107, 78, 78, 71, 49, 97, 107, 66, 74, 117, 57, 88, 99, 106, 90,
   65, 49, 101, 56, 0, 80, 92, 24, 163, 1, 0, 0, 9, 0, 0, 0, 70, 97, 105, 114, 32, 67, 114, 97, 98,
-  4, 0, 0, 0, 88, 67, 72, 75, 1, 0, 0, 0, 3, 0, 0, 0, 9, 9, 9, 85, 5, 55, 156, 77, 0, 0, 0, 0, 16,
-  165, 212, 232, 0, 0, 0, 100, 0, 200, 0, 159, 55, 76, 191, 220, 0, 56, 0, 0, 242, 5, 42, 1, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 0, 0, 0, 84,
-  111, 32, 116, 104, 101, 32, 109, 111, 111, 110, 44, 32, 102, 97, 105, 114, 108, 121, 15, 0, 0, 0,
-  105, 112, 102, 115, 58, 47, 47, 98, 97, 102, 121, 76, 111, 103, 111, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 80, 92, 24, 163, 1, 0, 0,
+  4, 0, 0, 0, 88, 67, 72, 75, 1, 0, 0, 0, 32, 0, 0, 0, 187, 76, 251, 75, 90, 0, 47, 164, 174, 6,
+  196, 153, 124, 96, 81, 167, 75, 52, 252, 195, 84, 168, 189, 74, 163, 160, 181, 151, 228, 193, 23,
+  231, 85, 5, 55, 156, 77, 0, 0, 0, 0, 16, 165, 212, 232, 0, 0, 0, 100, 0, 200, 0, 159, 55, 76, 191,
+  220, 0, 56, 0, 0, 242, 5, 42, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 65, 83, 49, 69,
+  120, 116, 101, 114, 110, 97, 108, 69, 120, 116, 101, 114, 110, 97, 108, 69, 120, 116, 101, 114,
+  110, 97, 108, 69, 120, 116, 101, 114, 110, 97, 108, 69, 120, 116, 101, 114, 110, 97, 108, 69, 120,
+  116, 101, 114, 110, 49, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 0, 0, 0, 84, 111, 32, 116,
+  104, 101, 32, 109, 111, 111, 110, 44, 32, 102, 97, 105, 114, 108, 121, 15, 0, 0, 0, 105, 112, 102,
+  115, 58, 47, 47, 98, 97, 102, 121, 76, 111, 103, 111, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 80, 92, 24, 163, 1, 0, 0,
 ]);
 
 const CONTRACT_CONFIG = new Uint8Array([
@@ -63,8 +68,11 @@ describe('Fair Launch records', () => {
     expect(launch.name).toBe('Fair Crab');
     expect(launch.creator).toBe('AU12BqZEQ6sByhRLyEuf0YbQmcF2PsDdkNNG1akBJu9XcjZA1e8');
     expect(launch.token.startsWith('AS')).toBe(true);
+    // RC-Meme v1, with the sha256 of the token code the contract holds (the test's 5 bytes).
     expect(launch.templateVersion).toBe(1);
-    expect(Array.from(launch.templateHash)).toEqual([9, 9, 9]);
+    expect(hex(launch.templateHash)).toBe(
+      'bb4cfb4b5a002fa4ae06c4997c6051a74b34fcc354a8bd4aa3a0b597e4c117e7',
+    );
     expect(launch.targetMas).toBe(1_000n * MAS);
     expect(launch.virtualMas).toBe((1_000n * MAS) / 3n);
     expect(launch.tradeFeeBps).toBe(100);
@@ -75,7 +83,9 @@ describe('Fair Launch records', () => {
       quoteBuy({ virtualMas: launch.virtualMas, masIn: 0n, sold: 0n }, 5n * MAS).tokens,
     );
     expect(launch.state).toBe(STATE_TRADING);
-    expect(launch.pair).toBe('');
+    // v1.1.0 makes the Dusa pool with the launch (the test's mocked pair, first bin step).
+    expect(launch.pair).toBe('AS1ExternalExternalExternalExternalExternalExtern1');
+    expect(launch.binStep).toBe(20);
     expect(launch.hidden).toBe(false);
     expect(launch.info.description).toBe('To the moon, fairly');
     expect(launch.info.logoUrl).toBe('ipfs://bafyLogo');

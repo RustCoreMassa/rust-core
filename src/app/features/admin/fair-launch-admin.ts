@@ -4,13 +4,16 @@ import {
   computed,
   effect,
   inject,
+  input,
   signal,
   untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Args } from '@massalabs/massa-web3';
 import { durationText, launchPhase, PHASE_LABELS } from '../../core/fairlaunch/curve';
+import { lastIdOf } from '../../core/fairlaunch/contracts';
 import { FairLaunchReader } from '../../core/fairlaunch/fair-launch-reader';
+import { FairLaunchContract } from '../../core/network/networks';
 import { FairConfig, Launch, writeFairConfig } from '../../core/fairlaunch/records';
 import { Transactions } from '../../core/launchpad/transactions';
 import { NetworkStore } from '../../core/network/network-store';
@@ -31,9 +34,10 @@ interface FairStatus {
 }
 
 /**
- * The Fair Launch contract's admin tools, on /admin: its status and pause, its settings, the fees
- * it collected, hiding a launch (out of the lists, no more buys; sells stay open) and handing the
- * admin role over. Shown to the Fair Launch admin, or to the address offered the role.
+ * A Fair Launch contract's admin tools, on /admin (one card per contract: the newest takes new
+ * launches, older ones keep trading theirs): its status and pause, its settings, the fees it
+ * collected, hiding a launch (out of the lists, no more buys; sells stay open) and handing the
+ * admin role over. Shown to that contract's admin, or to the address offered the role.
  */
 @Component({
   selector: 'app-fair-launch-admin',
@@ -45,11 +49,24 @@ interface FairStatus {
 export class FairLaunchAdmin {
   protected readonly fair = inject(FairLaunchReader);
   protected readonly network = inject(NetworkStore);
+
+  /** The contract these tools act on. */
+  readonly contract = input.required<FairLaunchContract>();
+  /** Is it the one new launches go to? */
+  protected readonly isCurrent = computed(
+    () => this.fair.current()?.address === this.contract().address,
+  );
+  /** The launch ids it holds: "#1 to #2" for an older contract, "from #3" for the newest. */
+  protected readonly idRange = computed(() => {
+    const c = this.contract();
+    const last = lastIdOf(this.fair.contracts(), c);
+    return last === null ? `from #${c.firstId}` : `#${c.firstId} to #${last}`;
+  });
   private readonly wallet = inject(WalletStore);
   private readonly transactions = inject(Transactions);
 
-  /** undefined while read; null when there is no Fair Launch on this network. */
-  protected readonly status = signal<FairStatus | null | undefined>(undefined);
+  /** undefined while read. */
+  protected readonly status = signal<FairStatus | undefined>(undefined);
   protected readonly loadError = signal<string | null>(null);
   protected readonly busy = signal<string | null>(null);
   protected readonly error = signal<{ section: string; message: string } | null>(null);
@@ -98,8 +115,8 @@ export class FairLaunchAdmin {
   constructor() {
     effect(() => {
       this.network.network();
-      const address = this.fair.address();
-      untracked(() => (address ? void this.load() : this.status.set(null)));
+      this.contract();
+      untracked(() => void this.load());
     });
   }
 
@@ -184,13 +201,15 @@ export class FairLaunchAdmin {
   private async load(): Promise<void> {
     this.loadError.set(null);
     try {
+      const contract = this.contract();
+      const address = contract.address;
       const [version, admin, pendingAdmin, fees, config, launches] = await Promise.all([
-        this.fair.version(),
-        this.fair.admin(),
-        this.fair.pendingAdmin(),
-        this.fair.fees(),
-        this.fair.config(),
-        this.fair.all(),
+        this.fair.version(address),
+        this.fair.admin(address),
+        this.fair.pendingAdmin(address),
+        this.fair.fees(address),
+        this.fair.config(address),
+        this.fair.launchesOf(contract),
       ]);
       this.status.set({ version, admin, pendingAdmin, fees, config, launches });
       this.form.set(fairFormOf(config));
@@ -201,8 +220,8 @@ export class FairLaunchAdmin {
 
   /** Sends one admin call, then reads everything again. Resolves true when it went through. */
   private async call(section: string, func: string, args: Args, success: string): Promise<boolean> {
-    const target = this.fair.address();
-    if (!target || this.busy()) return false;
+    const target = this.contract().address;
+    if (this.busy()) return false;
     this.busy.set(section);
     this.error.set(null);
     this.done.set(null);

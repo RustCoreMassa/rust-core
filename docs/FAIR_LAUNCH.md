@@ -7,15 +7,34 @@ allocation, no owner.
 
 | | |
 |---|---|
-| Contract | `smart-contract/assembly/contracts/fair-launch.ts` (v1.0.0), separate from the Launchpad |
-| Mainnet | `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (2026-11-17, `deployments/fair-launch-mainnet.json`): 50 MAS launch fee, 1 % on trades, 2 % at graduation, 100 000 MAS target, 24 h on the curve at least |
+| Contract | `smart-contract/assembly/contracts/fair-launch.ts` (**v1.1.0**), separate from the Launchpad; its token template `assembly/contracts/rc-meme.ts` (RC-Meme v1, source frozen in `public/templates/rc-meme/v1`) |
+| Mainnet | v1.0.0 at `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (2026-11-17, `deployments/fair-launch-mainnet.json`): launches #1 and #2, which keep trading there. v1.1.0 takes the next launches once deployed. Settings: 50 MAS launch fee, 1 % on trades, 2 % at graduation, 100 000 MAS target, 24 h on the curve at least |
 | Libraries | `assembly/lib/fairlaunch/curve.ts` (math), `assembly/lib/fairlaunch/records.ts` (records) |
-| Tests | `assembly/__tests__/curve.spec.ts`, `assembly/__tests__/fair-launch.spec.ts` |
-| App | `src/app/core/fairlaunch/` (records mirror, curve mirror, reader), `src/app/features/fair-launch/` (pages `/launch`, `/launch/new`, `/launch/:id`) |
-| Deploy | `npm run deploy:fair-launch` in `smart-contract/` → `deployments/fair-launch-<network>.json`; then `fairLaunchAddress` in `src/app/core/network/networks.ts` |
+| Tests | `assembly/__tests__/curve.spec.ts`, `assembly/__tests__/fair-launch.spec.ts`, `assembly/__tests__/rc-meme.spec.ts` |
+| App | `src/app/core/fairlaunch/` (records mirror, curve mirror, reader, `contracts.ts`: which contract holds a launch), `src/app/features/fair-launch/` (pages `/launch`, `/launch/new`, `/launch/:id`) |
+| Deploy | `npm run deploy:fair-launch` in `smart-contract/` → `deployments/fair-launch-<network>.json`; then a new first entry in `fairLaunches` in `src/app/core/network/networks.ts` (see "Versions") |
 
 The contract has **no upgrade function**: its code can never change. It has no power over the
 tokens it launches either (see "The token").
+
+## Versions
+
+A fix needs a new contract. The newest takes the new launches; an older one keeps trading,
+graduating and serving the launches it already holds, and its admin raises its launch fee out of
+reach so nothing new lands there (pausing would stop its buys too).
+
+| Version | Launches | What changed |
+|---|---|---|
+| v1.0.0 | mainnet #1–#2 | — |
+| v1.1.0 | from the next id on | Its own token template, RC-Meme, kept from its deployment; the Dusa pool is created with the launch and the token goes only to wallets until the graduation, so nobody can block the graduation with a pool made in advance (audit of 2026-12-12, FL-1); a sold-out launch not on Dusa 7 days later reopens to sells; the Launchpad and Dusa addresses can't change; a lock on buys and sells |
+
+**Ids go on from one contract to the next.** v1.1.0 is deployed with `firstId` = the previous
+contract's `count` + 1 and with that contract's address (`previous`), whose symbols stay taken.
+An id names one launch across all of them: it belongs to the newest contract whose `firstId` is
+at most that id. The app lists every contract in `fairLaunches` (`networks.ts`, newest first,
+with each one's `firstId` and version), and so does the RustCore API (`massa.fair_launches`).
+`npm run deploy:fair-launch` refuses to deploy while the previous contract still takes launches
+(not paused and a launch fee below 1 000 000 MAS).
 
 ## Life of a launch
 
@@ -27,29 +46,43 @@ createLaunch ──► TRADING ──(the buy that sells out the curve)──►
 | State | Value | What works |
 |---|---|---|
 | `TRADING` | 0 | `buy`, `sell` |
-| `COMPLETE` | 1 | `graduate` only (no buy, no sell) |
+| `COMPLETE` | 1 | `graduate` only (no buy, no sell); on v1.1.0, 7 days after the sell-out with no graduation, `sell` too: the first sell takes the launch back to `TRADING` (see "The way out") |
 | `GRADUATED` | 2 | Nothing in the contract: the token trades on Dusa |
 
 ## The token
 
-`createLaunch` deploys the token from the **RustCore Launchpad's newest token template**
-(RC-Token), read from the Launchpad's own storage (`tplv:`, `tpl:`, `tplh:` keys). It is the same
-bytecode the Launchpad launches, with the same verified source; the launch record keeps the
+**v1.1.0** deploys **RC-Meme**, its own token template: the bytecode it received at deployment
+(storage key `code`, its sha256 under `codeHash`), which nobody can change. The read
+`tokenTemplate` gives its name, version and sha256 ('RC-Meme', 1, …); its source is frozen in
+`public/templates/rc-meme/v1` and rebuilds to the same bytes (`npm run check:templates`). RC-Meme
+is RC-Token v2 (valid addresses only) cut down for a memecoin. The launch record keeps the
 template version and sha256.
+
+(v1.0.0 deployed the **RustCore Launchpad's newest token template**, RC-Token, read from the
+Launchpad's storage (`tplv:`, `tpl:`, `tplh:` keys) at each launch, and renounced its ownership
+in the same call. The Launchpad admin could change that template without delay: audit of
+2026-12-12, FL-2.)
 
 Every fair-launch token is the same:
 
 | Property | Value |
 |---|---|
-| Supply | 1 000 000 000 tokens, fixed (not mintable, not burnable) |
+| Supply | 1 000 000 000 tokens, fixed (not mintable, not burnable), all of it to the Fair Launch contract |
 | Decimals | 9 (like MAS), so 10^18 smallest units, which fit a u64 |
-| Code | Immutable (`mutable = false`) |
-| Owner | The Fair Launch contract at deploy, which **renounces** ownership in the same call |
+| Code | Immutable: RC-Meme has no function to change it |
+| Owner | None: RC-Meme has no owner functions |
+| Transfers | Until the launch moves to Dusa, only to wallets (`AU…`) and to the Fair Launch contract; then to anyone |
 | Name, symbol | Chosen by the creator; Launchpad rules (3–32 characters, A-Z 0-9 symbol of 2–10) |
 
-The symbol must be free both here and in the Launchpad (`s:<symbol>` key there), and not one of
-the reserved symbols (MAS, WMAS, USDC…). The creator also gives the usual `ProjectInfo`
-(description, logo, links), stored in the launch record.
+**Wallets only, until Dusa.** The token can't go to any smart contract but the Fair Launch
+contract (its "locker") until `graduate` calls `openTransfers` on it. So nobody can put the token
+into its Dusa pool, or trade it there, before the graduation: the pool stays at the price the
+launch set (see "The pool"). Holders still send it to each other and sell it back to the curve.
+`transfersOpen` and `locker` read the state.
+
+The symbol must be free here, in the previous Fair Launch contract and in the Launchpad
+(`s:<symbol>` key there), and not one of the reserved symbols (MAS, WMAS, USDC…). The creator also
+gives the usual `ProjectInfo` (description, logo, links), stored in the launch record.
 
 Fair-launch tokens are **not** in the Launchpad registry: they don't appear on the Tokens page,
 only under Fair launch.
@@ -111,7 +144,9 @@ Fees accumulate in the contract's `fees` counter. The admin can withdraw **only*
 
 Every write also pays its own storage, as in the Launchpad (`settle()`): the caller sends a margin
 and gets back what wasn't used. Each buy and sell adds a row to the launch's trade history
-(~0.018 MAS of storage, paid by the trader; see "Trade history").
+(~0.018 MAS of storage, paid by the trader; see "Trade history"). On v1.1.0 the creator also pays
+the launch's Dusa pool (~9.39 MAS of storage, measured on buildnet: 12 MAS are sent, Dusa refunds
+the rest).
 
 ## Trade history (the chart)
 
@@ -179,18 +214,19 @@ budget        = masIn − graduationFee − autoFee         → leaves the escro
 poolMas       = budget − GRADUATION_RESERVE             → the pool
 ```
 
-`GRADUATION_RESERVE` ≈ 12.78 MAS pays the pool's costs:
+`GRADUATION_RESERVE` pays the pool's costs: **~0.78 MAS** on v1.1.0, where the pool already exists
+(its creator paid it with the launch); **~12.78 MAS** on v1.0.0, which created it here:
 
-| Part | Amount |
-|---|---|
-| `createLBPair` storage (Dusa refunds the unused part; 9.39 MAS measured on buildnet) | 12 MAS |
-| `addLiquidityMAS` storage, 11 bins (Dusa's estimate + 20 %) | ~0.77 MAS |
-| Allowance for the router | 0.01 MAS |
+| Part | v1.1.0 | v1.0.0 |
+|---|---|---|
+| `createLBPair` storage (Dusa refunds the unused part; 9.39 MAS measured on buildnet) | — | 12 MAS |
+| `addLiquidityMAS` storage, 11 bins (Dusa's estimate + 20 %) | ~0.77 MAS | ~0.77 MAS |
+| Allowance for the router | 0.01 MAS | 0.01 MAS |
 
 What the reserve doesn't use goes to whoever called `graduate`, as a reward for finishing the
-job (to the fees when the deferred call did it). With a small target the reserve is a large
-share: at 100 MAS the pool gets ~85 MAS, so its price starts ~15 % below the curve's last price. From 1 000 MAS up, the gap is about 1 %
-(plus the graduation fee).
+job (to the fees when the deferred call did it). On v1.0.0, with a small target, the reserve is a
+large share: at 100 MAS the pool gets ~85 MAS, so its price starts ~15 % below the curve's last
+price; from 1 000 MAS up, the gap is about 1 % (plus the graduation fee).
 
 ### The bin
 
@@ -199,23 +235,46 @@ The contract computes the active bin for `poolMas / 200 M` itself (`binForPrice`
 integers: Q64.64 fixed point with binary lifting over `r^(2^j)`. Massa contracts can't use
 floats. It picks the highest bin whose price is at most the curve's price.
 
+v1.1.0 computes it **at the launch**, from the launch's own target and graduation fee
+(`poolMas = targetMas − graduation fee − GRADUATION_RESERVE`), and creates the pool there. The
+record holds every input, so `graduate` finds the same bin again. The deferred call's price, known
+only at the sell-out, lowers the MAS put in the pool a little (~0.01 % at 100 000 MAS), not its
+price.
+
 ### The pool
 
-1. For each bin step in `config.binSteps`, in order, the contract asks Dusa's factory
-   (`getAllLBPairs`) whether a TOKEN/WMAS pool already exists:
-   - **none**: this bin step is chosen and the pool is created;
-   - **one at the right price** (its active bin within 1 of ours): it's reused, liquidity is added;
-   - **one at another price**: skipped. Anyone can create an empty pool at any price before
-     graduation; adding liquidity there would sell the tokens at the wrong price.
+**v1.1.0.** `createLaunch` creates the TOKEN/WMAS pool on Dusa in the same transaction as the
+token, at `config.binSteps[0]` and at the planned bin, empty; the launch record keeps its address
+(`pair`) and bin step from the start. Nobody can create it first: the token doesn't exist before.
+Nobody can trade in it before the graduation either: that takes the token, and the token goes
+only to wallets until then. At the graduation `graduate`:
 
-   If every bin step is taken at another price, `graduate` fails until the admin adds another bin
-   step to the config.
-2. `increaseAllowance(router, 200 M)` on the token.
-3. `createLBPair(token, WMAS, activeId, binStep)` if the pool is new.
+1. checks that the pool's active bin is still exactly the planned one, else refuses ("The Dusa
+   pool is not at the launch price": adding liquidity at another price would hand it to whoever
+   moved it; the launch then reopens to sells after 7 days);
+2. opens the token's transfers (`openTransfers`);
+3. `increaseAllowance(router, 200 M)` on the token;
 4. `addLiquidityMAS`: 200 M tokens and `poolMas`, Dusa's "spot" shape over 11 bins (5 on each side
-   of the price: tokens in the active bin and above, MAS in the active bin and below).
-5. The liquidity is sent **to the Fair Launch contract itself**. It has no function to remove
+   of the price: tokens in the active bin and above, MAS in the active bin and below);
+5. the liquidity is sent **to the Fair Launch contract itself**. It has no function to remove
    liquidity, so the pool can never be pulled.
+
+**v1.0.0** looked for a pool only at the graduation: for each bin step in `config.binSteps`, in
+order, it asked Dusa's factory (`getAllLBPairs`) whether a TOKEN/WMAS pool already existed —
+none: created there; one at the right price (its active bin within 1 of ours): reused; one at
+another price: skipped. If every bin step is taken at another price, `graduate` fails until the
+admin adds another bin step to the config — and anyone can create the pools of every bin step
+Dusa offers in advance, for a few MAS each, so a v1.0.0 launch can be kept from graduating for
+good while its sold-out curve takes no sells (audit of 2026-12-12, FL-1). The defence there: watch
+the pools of a launch's token and hide the launch before it sells out.
+
+### The way out (v1.1.0)
+
+If a sold-out launch still isn't on Dusa **7 days** after the buy that sold it out (Dusa down, a
+failure nobody foresaw), its curve takes sells again: the first sell switches it back to
+`TRADING` (event `LAUNCH_REOPENED`), and buys and sells work as before. The deferred call paid at
+the sell-out leaves the curve's books (`masIn −= autoFee`), so the curve never owes more than it
+holds. A new sell-out books a new graduation.
 
 ## Functions
 
@@ -223,9 +282,9 @@ floats. It picks the highest bin whose price is at most the curve's price.
 
 | Function | Args | Coins | Notes |
 |---|---|---|---|
-| `createLaunch` | name, symbol, info (`ProjectInfo`), devBuy (u64 nanoMAS), minTokens (u64) | creation fee + token contract storage (~3.9 MAS) + deploy deposit + devBuy + its fee + margin | `devBuy` = optional first buy by the creator, in the same transaction |
+| `createLaunch` | name, symbol, info (`ProjectInfo`), devBuy (u64 nanoMAS), minTokens (u64) | creation fee + token contract storage (~3.1 MAS for RC-Meme) + deploy deposit + the pool (12 MAS sent, ~9.39 used, v1.1.0) + devBuy + its fee + margin | `devBuy` = optional first buy by the creator, in the same transaction |
 | `buy` | id (u64), mas (u64), minTokens (u64) | mas + trade fee + 0.01 MAS + margin | Fails if the price moved below `minTokens` (the app allows 2 %) |
-| `sell` | id (u64), tokens (u64), minMas (u64) | 0.01 MAS + margin | Needs `increaseAllowance(fairLaunch, tokens)` on the token first |
+| `sell` | id (u64), tokens (u64), minMas (u64) | 0.01 MAS + margin | Needs `increaseAllowance(fairLaunch, tokens)` on the token first; on v1.1.0 also 7 days after a sell-out with no graduation |
 | `graduate` | id (u64) | margin (the app sends 1 MAS, refunded) | Anyone; only in `COMPLETE` |
 
 ### Reads
@@ -233,19 +292,21 @@ floats. It picks the highest bin whose price is at most the curve's price.
 | Function | Args | Returns |
 |---|---|---|
 | `getLaunch` | id | `Launch` record |
-| `getLaunches` | before (u64, 0 = newest), limit (u32, ≤ 50) | `Launch[]`, newest first |
+| `getLaunches` | before (u64, 0 = newest), limit (u32, ≤ 50) | `Launch[]`, newest first, down to `firstId` |
 | `getLaunchesBy` | creator | ids (u64[]) |
 | `getTrades` | id, from (u64, 0 = first trade), limit (u32, ≤ 100) | `Trade[]`, oldest first |
 | `launchOfToken` | token | id, 0 if not a fair launch |
 | `quoteBuyOf` | id, mas | tokens, mas taken, fee |
 | `quoteSellOf` | id, tokens | mas after fee, fee |
-| `config`, `fees`, `count`, `admin`, `pendingAdmin`, `version` | — | — |
+| `config`, `fees`, `admin`, `pendingAdmin`, `version` | — | — |
+| `count` | — | the last launch id (`firstId` − 1 before the first launch) |
+| `firstId`, `previous`, `tokenTemplate` (v1.1.0) | — | the first id, the previous Fair Launch contract (or ''), RC-Meme's name, version and sha256 |
 
 ### Admin
 
 | Function | What it can do | What it can't |
 |---|---|---|
-| `setConfig` | Fees (within the caps), target, bin steps, auto-graduation gas, minimum time on the curve (≤ 30 days), pause | Change a launch already created (fees and target are fixed in it) |
+| `setConfig` | Fees (within the caps), target, bin steps, auto-graduation gas, minimum time on the curve (≤ 30 days), pause | Change a launch already created (fees, target and pool are fixed in it); on v1.1.0, name another Launchpad or other Dusa contracts |
 | `setHidden` | Hide a launch (a scam, an offensive name): out of the app's lists, no more buys; unhide it again | Stop its sells, or delete it: its curve holds its buyers' MAS |
 | `withdrawFees` | Take the fees collected | Touch the MAS in any curve |
 | `transferAdmin` + `acceptAdmin` | Hand over the role in two steps | — |
@@ -260,7 +321,8 @@ match; `src/app/core/fairlaunch/records.spec.ts` decodes bytes the contract wrot
 
 **Launch:** id, token, creator, createdAt, name, symbol, templateVersion, templateHash, virtualMas,
 targetMas, tradeFeeBps, graduationFeeBps, sold, masIn, state, autoFee, pair, binStep, graduatedAt,
-hidden, info, trades, sellOutFrom.
+hidden, info, trades, sellOutFrom. The same in both versions; on v1.1.0 `templateVersion` and
+`templateHash` name RC-Meme, and `pair` / `binStep` are set from the launch on.
 
 **Trade:** time, trader, isBuy, mas, tokens, sold, masIn (the curve after it), opId.
 
@@ -271,11 +333,16 @@ dusaRouter, dusaFactory, wmas, binSteps (u32[]), autoGraduateGas, paused, minCur
 
 `LAUNCH_CREATED:id,token,creator` · `BUY:id,buyer,mas,tokens,sold,masIn` ·
 `SELL:id,seller,mas,tokens,sold,masIn` · `LAUNCH_COMPLETED:id` · `GRADUATION_SCHEDULED:id,callId` ·
-`LAUNCH_GRADUATED:id,pair,binStep` · `CONFIG_UPDATED` · `FEES_WITHDRAWN:amount` · `ADMIN_CHANGED:admin`
+`LAUNCH_GRADUATED:id,pair,binStep` · `LAUNCH_REOPENED:id` (v1.1.0) · `CONFIG_UPDATED` ·
+`FEES_WITHDRAWN:amount` · `ADMIN_CHANGED:admin` · `FAIR_LAUNCH_DEPLOYED` (v1.1.0)
 
 ## Limits and open points
 
-- **Tried on buildnet (2026-11-16)** with `npx tsx src/e2e-fair-launch.ts` (target 200 MAS): a
+- **v1.1.0 is not on any chain yet.** Its unit tests pass (503 contract tests, mutation-checked);
+  what vm-mock can't show — the pool created at the planned bin, the token refused by the pool,
+  `openTransfers` at the graduation, the creator's real cost — `src/e2e-fair-launch.ts` checks on
+  buildnet.
+- **v1.0.0 tried on buildnet (2026-11-16)** with `npx tsx src/e2e-fair-launch.ts` (target 200 MAS): a
   launch with a dev buy, a buy, a sell, the buy that sells out; the deferred call graduated it by
   itself 2 periods later (the contract is its own caller there), the pool was created at the
   expected bin with the 200 M tokens and 174.17 MAS, its 11 bins held by the contract; the fees
@@ -286,17 +353,18 @@ dusaRouter, dusaFactory, wmas, binSteps (u32[]), autoGraduateGas, paused, minCur
 - **Gas.** `graduate` takes 872.6 M gas for a new pool; each extra bin step it has to look at
   (pools created in advance) adds a little. Past the deferred call's gas, the call fails and the
   launch waits for a manual `graduate` (any account, up to the block's gas limit).
-- **Pools created in advance** can block a bin step (see "The pool"); with all of them blocked,
-  graduation waits for a new bin step in the config.
-- **Small targets** lose a larger share to the pool's costs (see "The MAS").
+- **Pools created in advance** can block a v1.0.0 graduation for good (see "The pool"). v1.1.0
+  creates its pool itself and keeps the token out of every contract until then.
+- **Small targets** lose a larger share to the pool's costs on v1.0.0 (see "The MAS").
 - **No audit yet**, like the Launchpad.
 
 ## Trying it on buildnet
 
-Deployed on buildnet at `AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF`
+v1.0.0 is deployed on buildnet at `AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF`
 (`deployments/fair-launch-buildnet.json`, target 200 MAS, 10 minutes on the curve at least). The
 earlier ones (without the trade history, the operation ids, the minimum time or the holder
-discount; with buys still open on hidden launches) are in `deployments/history/`.
+discount; with buys still open on hidden launches) are in `deployments/history/`. Until a v1.1.0
+is deployed there, the app's `/launch/new` says new launches are paused.
 
 The admin tools are on `/admin`, under the Launchpad's, for the Fair Launch admin wallet: status
 and pause, the settings (setConfig), the fees collected (withdrawFees), Hide / Unhide on each
@@ -304,16 +372,20 @@ launch, and the two-step hand-over of the role.
 
 1. `cd smart-contract && cp .env.example .env`, then set `PRIVATE_KEY` (a buildnet test account).
    The `FAIR_*` values there are the buildnet defaults (target 200 MAS).
-2. `npm run deploy:fair-launch`. It writes `deployments/fair-launch-buildnet.json` (move the old
-   one to `deployments/history/` first).
-3. Put the address in `fairLaunchAddress` (buildnet) in `src/app/core/network/networks.ts`, run
+2. Raise the previous contract's launch fee to 1 000 000 000 MAS on `/admin` (its card's
+   settings), so it takes no new launch: the deploy refuses otherwise. `PREVIOUS_FAIR_LAUNCH`
+   names it (default: the newest in `networks.ts`; `none` for a first contract).
+3. `npm run build && npm run check:templates && npm run deploy:fair-launch`. It writes
+   `deployments/fair-launch-buildnet.json` (move the old one to `deployments/history/` first) and
+   prints the entry to add.
+4. Put it first in `fairLaunches` (buildnet) in `src/app/core/network/networks.ts`, run
    `npm start`, and select Buildnet.
-4. Launch a token on `/launch/new`, buy and sell (the chart and the trade list follow within a few
+5. Launch a token on `/launch/new`, buy and sell (the chart and the trade list follow within a few
    seconds), then buy the rest of the curve (~200 MAS).
-5. Check that the launch reaches **On Dusa** by itself within a minute, or press "Move it to Dusa".
-6. `npx tsx src/e2e-fair-launch.ts` runs all of it and checks the numbers (about the target +
-   15 MAS a run; the account must be the Fair Launch admin).
-7. `TRADES=1000 WALLETS=30 npx tsx src/stress-fair-launch.ts` is the load test: generated wallets
+6. Check that the launch reaches **On Dusa** by itself within a minute, or press "Move it to Dusa".
+7. `npx tsx src/e2e-fair-launch.ts` runs all of it and checks the numbers (about the target +
+   25 MAS a run; the account must be the Fair Launch admin).
+8. `TRADES=1000 WALLETS=30 npx tsx src/stress-fair-launch.ts` is the load test: generated wallets
    trade one new launch at once until it has `TRADES` buys and sells, then it checks that every
    trade was kept, follows the curve from the previous one, and that the fees, each wallet's
    tokens and the contract's balance add up. The launch stays open; the wallets send their MAS

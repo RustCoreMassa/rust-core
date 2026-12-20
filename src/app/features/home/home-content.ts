@@ -25,7 +25,8 @@ export const MILESTONES: readonly Milestone[] = [
     text:
       'My dashboard opens on My Balance: your MAS and every RustCore token you hold, valued from ' +
       'Dusa’s pools, with a ring of how it splits. When the chain doesn’t answer, pages read the ' +
-      'RustCore API instead and say so. New launches get RC-Token v2, a safer token template.',
+      'RustCore API instead and say so. New tokens get RC-Token v2, a safer template, and new ' +
+      'memecoins a Fair Launch contract whose move to Dusa nobody can block.',
   },
   {
     date: 'Nov 2026',
@@ -254,6 +255,7 @@ export const ROADMAP: readonly RoadmapTrack[] = [
       done('A least time on the curve, Core Keepers discount'),
       done('Admin tools: hide a launch, settings, fees'),
       done('Live on mainnet'),
+      done('A move to Dusa nobody can block (1.11)'),
     ],
   },
   {
