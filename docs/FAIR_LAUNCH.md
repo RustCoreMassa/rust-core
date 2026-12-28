@@ -194,6 +194,7 @@ contract" part: no bot, no server.
   The buyer doesn't pay it. It is ~0.01 MAS per million gas + ~0.045 (read on buildnet and
   mainnet on 2026-11-16): **~9.85 MAS** for the default `autoGraduateGas` of 980 M. `graduate`
   used **872.6 M gas** on buildnet (a new pool, one bin step), so 900 M was too tight a margin.
+  On v1.1.0, whose pool exists from the launch, it used 118.5 M.
   When the call runs, the node gives the storage part of that price (~0.037 MAS) back to the
   contract, outside any account: it stays there.
 - It's skipped if `autoGraduateGas` is 0 in the config, if the booking would cost more than
@@ -338,10 +339,17 @@ dusaRouter, dusaFactory, wmas, binSteps (u32[]), autoGraduateGas, paused, minCur
 
 ## Limits and open points
 
-- **v1.1.0 is not on any chain yet.** Its unit tests pass (503 contract tests, mutation-checked);
-  what vm-mock can't show — the pool created at the planned bin, the token refused by the pool,
-  `openTransfers` at the graduation, the creator's real cost — `src/e2e-fair-launch.ts` checks on
-  buildnet.
+- **v1.1.0 tried on buildnet (2026-12-20)** with `npx tsx src/e2e-fair-launch.ts` (target 200 MAS,
+  launch #3): `createLaunch` cost the creator 14.57 MAS (the app showed 14.49: the pool's storage
+  varies a little); the pool existed from the launch, empty, at the bin planned for the graduation
+  (8381681); the token refused a transfer to it and to any contract, and went to a wallet; a hidden
+  launch refused buys; the last unit waited for the minimum time. The buy that sold out raised
+  200.000000003 MAS, the deferred call graduated it by itself, `graduate` used **118.5 M gas**
+  (the pool already exists), and the token's transfers opened. The pool, still at the planned
+  price, got the 200 M tokens and 185.37 MAS (v1.0.0: 174.17 MAS, its graduation paid the pool's
+  storage), its 11 bins held by the contract; the fees got the graduation fee and the unused
+  reserve, then were withdrawn. The contract's balance added up after every step. The 7-day
+  reopening is checked by the unit tests only (503 contract tests, mutation-checked).
 - **v1.0.0 tried on buildnet (2026-11-16)** with `npx tsx src/e2e-fair-launch.ts` (target 200 MAS): a
   launch with a dev buy, a buy, a sell, the buy that sells out; the deferred call graduated it by
   itself 2 periods later (the contract is its own caller there), the pool was created at the
@@ -350,8 +358,8 @@ dusaRouter, dusaFactory, wmas, binSteps (u32[]), autoGraduateGas, paused, minCur
   contract's balance = fees + MAS in the curves + a constant (+ the deferred call's storage
   refund). The unit tests mock Dusa and the deferred calls (vm-mock): the skip when a slot can't
   take the call (quote 0) is not exercised anywhere.
-- **Gas.** `graduate` takes 872.6 M gas for a new pool; each extra bin step it has to look at
-  (pools created in advance) adds a little. Past the deferred call's gas, the call fails and the
+- **Gas.** On v1.0.0 `graduate` takes 872.6 M gas for a new pool; each extra bin step it has to
+  look at (pools created in advance) adds a little. On v1.1.0 it takes 118.5 M. Past the deferred call's gas, the call fails and the
   launch waits for a manual `graduate` (any account, up to the block's gas limit).
 - **Pools created in advance** can block a v1.0.0 graduation for good (see "The pool"). v1.1.0
   creates its pool itself and keeps the token out of every contract until then.
@@ -360,11 +368,18 @@ dusaRouter, dusaFactory, wmas, binSteps (u32[]), autoGraduateGas, paused, minCur
 
 ## Trying it on buildnet
 
-v1.0.0 is deployed on buildnet at `AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF`
-(`deployments/fair-launch-buildnet.json`, target 200 MAS, 10 minutes on the curve at least). The
-earlier ones (without the trade history, the operation ids, the minimum time or the holder
-discount; with buys still open on hidden launches) are in `deployments/history/`. Until a v1.1.0
-is deployed there, the app's `/launch/new` says new launches are paused.
+v1.1.0 is deployed on buildnet at `AS12o7udo5ZAicxaQvvb127dgsmZ7Ci9m6hnU1NNDtEXGEQCqtBH2`
+(`deployments/fair-launch-buildnet.json`, target 200 MAS, 10 minutes on the curve at least), with
+launches from #2. v1.0.0 (`AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF`, launch #1) is
+closed with a 1 000 000 000 MAS launch fee
+(`deployments/history/fair-launch-buildnet-v1.0.0.json`). The earlier ones (without the trade
+history, the operation ids, the minimum time or the holder discount; with buys still open on
+hidden launches) are in `deployments/history/` too.
+
+In December 2026 `buildnet.massa.net` sent each request to one of three nodes on two diverged
+chains. v1.1.0 is on the chain of 149.202.84.7 and 149.202.84.39, not on 149.202.65.130's; a page
+that reads it from the third node sees no contract. Scripts can be pinned to one node:
+`http://149.202.84.39:33035` answers the same JSON-RPC.
 
 The admin tools are on `/admin`, under the Launchpad's, for the Fair Launch admin wallet: status
 and pause, the settings (setConfig), the fees collected (withdrawFees), Hide / Unhide on each

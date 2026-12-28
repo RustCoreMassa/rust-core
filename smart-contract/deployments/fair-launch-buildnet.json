@@ -1,10 +1,17 @@
 {
   "network": "buildnet",
-  "address": "AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF",
-  "version": "1.0.0",
+  "address": "AS12o7udo5ZAicxaQvvb127dgsmZ7Ci9m6hnU1NNDtEXGEQCqtBH2",
+  "version": "1.1.0",
   "admin": "AU1w8EqC9wJA7ouwVdytcKSubGmUZ4eEaB84BxQZZWSmBSqwT6dJ",
-  "deployedAt": "2026-11-16T19:38:24.980Z",
-  "bytes": 88998,
+  "deployedAt": "2026-12-20T21:03:44.706Z",
+  "bytes": 92113,
+  "firstId": 2,
+  "previous": "AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF",
+  "tokenTemplate": {
+    "name": "RC-Meme",
+    "version": 1,
+    "sha256": "55aa64dda89a53f68389b91cad8d33de5c5351cd107b09f5f63988c75b758c9f"
+  },
   "config": {
     "creationFee": "1",
     "tradeFeeBps": 100,

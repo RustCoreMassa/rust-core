@@ -134,10 +134,15 @@ export const NETWORKS: Readonly<Record<NetworkId, NetworkConfig>> = {
       appUrl: null,
       usd: null,
     },
-    // smart-contract/deployments/fair-launch-buildnet.json (v1.0.0: trade history with each
-    // trade's operation, minimum time on the curve 10 min, target 200 MAS). Earlier ones in
-    // deployments/history/.
+    // smart-contract/deployments/fair-launch-buildnet.json (v1.1.0, from launch #2: target
+    // 200 MAS, minimum time on the curve 10 min), then v1.0.0 (launch #1, closed with a
+    // 1 000 000 000 MAS launch fee). Earlier ones in deployments/history/.
     fairLaunches: [
+      {
+        address: 'AS12o7udo5ZAicxaQvvb127dgsmZ7Ci9m6hnU1NNDtEXGEQCqtBH2',
+        firstId: 2n,
+        version: '1.1.0',
+      },
       {
         address: 'AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF',
         firstId: 1n,
