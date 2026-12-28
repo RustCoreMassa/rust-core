@@ -5,7 +5,7 @@ import { PUBLIC_PROVIDER_FACTORY } from '../massa/massa-reader';
 import { ENABLED_NETWORKS, NetworkStore } from '../network/network-store';
 import { NETWORKS } from '../network/networks';
 import { ID_SHIFT, priceFromId } from './dusa';
-import { DusaPrices, PoolQuote, bestPrice } from './dusa-prices';
+import { DusaPrices, PoolQuote, bestPool, bestPrice } from './dusa-prices';
 
 const pool = (price: number, baseReserve: bigint, quoteReserve: bigint): PoolQuote => ({
   price,
@@ -16,6 +16,9 @@ const pool = (price: number, baseReserve: bigint, quoteReserve: bigint): PoolQuo
 describe('bestPrice', () => {
   it('takes the pool holding the most of the quote token', () => {
     expect(bestPrice([pool(1, 10n, 5n), pool(2, 10n, 50n), pool(3, 10n, 20n)])).toBe(2);
+    expect(bestPool([pool(1, 10n, 5n), pool(2, 10n, 50n), pool(3, 10n, 20n)])).toEqual(
+      pool(2, 10n, 50n),
+    );
   });
 
   it('ignores pools empty on either side, and unusable prices', () => {
@@ -118,8 +121,11 @@ describe('DusaPrices', () => {
       info: { AS1x: pairInfo(ID_SHIFT + 1_000, 5_000_000_000n, 7_000_000_000n) },
       tokenX: { AS1x: dusa.wmas },
     });
-    const price = await prices.tokenMas(TOKEN, 9);
-    expect(price).toBeCloseTo(1 / priceFromId(ID_SHIFT + 1_000, 20, 9, 9), 12);
+    const pool = await prices.tokenMas(TOKEN, 9);
+    expect(pool?.price).toBeCloseTo(1 / priceFromId(ID_SHIFT + 1_000, 20, 9, 9), 12);
+    // The MAS in it is the pool's WMAS side (X here).
+    expect(pool?.quoteReserve).toBe(5_000_000_000n);
+    expect(pool?.baseReserve).toBe(7_000_000_000n);
     expect(reads).not.toContain('AS1blacklisted.getPairInformation');
   });
 

@@ -26,6 +26,8 @@ export interface RingSlice {
   readonly key: string;
   readonly label: string;
   readonly usd: number;
+  /** Its value is an upper bound (ValuedToken.cappedBy), or holds one. */
+  readonly capped: boolean;
   /** Its share of the total, 0 to 1. */
   readonly fraction: number;
   /** Its share in tenths of a percent: the slices add up to exactly 1000. */
@@ -99,6 +101,7 @@ export function portfolio(rows: readonly ValuedToken[]): Portfolio {
         key,
         label: row.name,
         usd: row.usd!,
+        capped: row.cappedBy !== null,
         fraction: row.usd! / total,
         tenths: tenths[i],
         color: RING_COLORS[i],
@@ -114,6 +117,7 @@ export function portfolio(rows: readonly ValuedToken[]): Portfolio {
       key: OTHER_KEY,
       label: `${rest.length} others`,
       usd,
+      capped: rest.some((row) => row.cappedBy !== null),
       fraction: usd / total,
       tenths: tenths.slice(own).reduce((sum, t) => sum + t, 0),
       color: OTHER_RING_COLOR,

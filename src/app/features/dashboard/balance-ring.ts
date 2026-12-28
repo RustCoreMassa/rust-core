@@ -68,8 +68,8 @@ interface Arc {
           <span class="caption">Total balance</span>
         } @else if (activeSlice(); as s) {
           <span class="caption name">{{ s.label }}</span>
-          <strong class="value" [style.font-size.px]="fontSize(usd(s.usd))">{{
-            usd(s.usd)
+          <strong class="value" [style.font-size.px]="fontSize(sliceValue(s))">{{
+            sliceValue(s)
           }}</strong>
           <span class="caption" [style.color]="s.color">{{ share(s.tenths) }}</span>
         } @else {
@@ -177,7 +177,6 @@ export class BalanceRing {
   protected readonly r = R;
   /** Segments start at the top. */
   protected readonly rotate = `rotate(-90 ${C} ${C})`;
-  protected readonly usd = formatUsd;
   protected readonly share = formatShare;
 
   protected readonly arcs = computed<Arc[]>(() => {
@@ -210,6 +209,11 @@ export class BalanceRing {
       ? `Balance by value, ${this.totalText()} in all: ${parts.join(', ')}`
       : `Total balance ${this.totalText()}`;
   });
+
+  /** A segment's value; "≤" when it's capped at the MAS behind its price. */
+  protected sliceValue(slice: RingSlice): string {
+    return (slice.capped ? '≤ ' : '') + formatUsd(slice.usd);
+  }
 
   /** Smaller type for longer amounts, so they stay inside the ring. */
   protected fontSize(text: string): number {

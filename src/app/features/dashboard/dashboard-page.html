@@ -177,7 +177,12 @@
             </span>
             <span class="muted">
               @if (row.usd !== null) {
-                <span class="usd" [style.color]="rowColor(row)">{{ formatUsd(row.usd) }}</span>
+                <span class="usd" [style.color]="rowColor(row)"
+                  >{{ row.cappedBy ? '≤ ' : '' }}{{ formatUsd(row.usd) }}</span
+                >
+                @if (row.cappedBy) {
+                  <span [title]="cappedTitle(row)"> · capped by its {{ row.cappedBy }}</span>
+                }
               } @else if (pricing()) {
                 <span class="skeleton" style="width: 56px"></span>
               } @else {
@@ -210,7 +215,9 @@
             <p class="hint">
               The tokens of RustCore's registry, launched or imported, and the Fair launch
               memecoins, read from the chain. Values in USD from Dusa's pools — a memecoin still on
-              its curve at the curve's price. The ring and the shares count only what has a value.
+              its curve at the curve's price — and never above the MAS in that pool or curve (shown
+              with ≤): selling it all couldn't bring more. The ring and the shares count only what
+              has a value.
             </p>
           </div>
         }

@@ -59,6 +59,8 @@ export const environment = {
         decimals: 18,
         balance: '820',
         masPrice: 0.8,
+        // A pool far too small for the price: the value shows capped at its MAS.
+        masDepth: 40,
       },
       {
         name: 'Quiet Node',

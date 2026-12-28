@@ -17,10 +17,13 @@ import {
   BALANCES_BATCH,
   HeldToken,
   TokenBalances,
+  TokenPrice,
   balanceCandidates,
   balanceKey,
+  curveTokenPrice,
   heldTokens,
   masHolding,
+  poolTokenPrice,
   readBalance,
   totalUsd,
   valueTokens,
@@ -113,8 +116,8 @@ describe('token balances', () => {
       ['AS1imported', true],
       ['AS1hidden', false],
     ]);
-    const curvePrice = spotPrice(launch(7n, 'AS1meme', 'Crab'));
-    expect(curvePrice).toBeGreaterThan(0);
+    const curvePrice = curveTokenPrice(launch(7n, 'AS1meme', 'Crab'));
+    expect(curvePrice.mas).toBeGreaterThan(0);
     expect(candidates[0]).toEqual({
       kind: 'meme',
       imported: false,
@@ -152,9 +155,27 @@ describe('token balances', () => {
         launch(3n, 'AS1c', 'C', false, 2),
       ],
     );
-    expect(onCurve.curvePrice).toBeGreaterThan(0);
-    expect(moving.curvePrice).toBeGreaterThan(0);
+    expect(onCurve.curvePrice?.mas).toBeGreaterThan(0);
+    expect(moving.curvePrice?.mas).toBeGreaterThan(0);
     expect(onDusa.curvePrice).toBeNull();
+  });
+
+  it('gives a curve price the MAS its sells can pay, a pool price the MAS in the pool', () => {
+    const traded = {
+      ...launch(1n, 'AS1a', 'A'),
+      sold: 5_000_000_000_000_000n,
+      masIn: 7_250_000_000n,
+    };
+    expect(curveTokenPrice(traded)).toEqual({
+      mas: spotPrice(traded),
+      depthMas: 7.25,
+      source: 'curve',
+    });
+    expect(poolTokenPrice({ price: 0.5, baseReserve: 10n, quoteReserve: 1_500_000_000n })).toEqual({
+      mas: 0.5,
+      depthMas: 1.5,
+      source: 'pool',
+    });
   });
 
   it('keeps the tokens held, by name', () => {
@@ -177,6 +198,7 @@ describe('token balances', () => {
       balance,
     });
     const mas = masHolding(2_000_000_000_000n); // 2 000 MAS
+    const deep = (mas: number): TokenPrice => ({ mas, depthMas: 1e12, source: 'pool' });
 
     it('values MAS and the priced tokens, and puts MAS first, then by value, then by name', () => {
       const rows = valueTokens(
@@ -188,8 +210,8 @@ describe('token balances', () => {
           token('AS1c', 'Gamma', 10_000_000n), // 10 tokens × 0.5 MAS
         ],
         new Map([
-          ['AS1b', 3],
-          ['AS1c', 0.5],
+          ['AS1b', deep(3)],
+          ['AS1c', deep(0.5)],
         ]),
         0.002,
       );
@@ -198,13 +220,38 @@ describe('token balances', () => {
       expect(rows[1].usd).toBeCloseTo(0.01, 10);
       expect(rows[2].usd).toBeCloseTo(0.006, 10);
       expect([rows[3].usd, rows[4].usd]).toEqual([null, null]);
+      expect(rows.map((r) => r.cappedBy)).toEqual([null, null, null, null, null]);
       expect(totalUsd(rows)).toBeCloseTo(4.016, 10);
+    });
+
+    it('never values a balance above the MAS behind its price (audit UI-1)', () => {
+      const rows = valueTokens(
+        [
+          token('AS1bait', 'Bait', 1_000_000_000n), // 1 000 tokens × 1 000 000 MAS, pool of 0.000001 MAS
+          token('AS1meme', 'Meme', 10_000_000n), // 10 tokens × 2 MAS, curve of 15 MAS
+          token('AS1fair', 'Fair', 1_000_000n), // 1 token × 4 MAS, pool of exactly 4 MAS
+        ],
+        new Map<string, TokenPrice>([
+          ['AS1bait', { mas: 1_000_000, depthMas: 0.000001, source: 'pool' }],
+          ['AS1meme', { mas: 2, depthMas: 15, source: 'curve' }],
+          ['AS1fair', { mas: 4, depthMas: 4, source: 'pool' }],
+        ]),
+        0.5,
+      );
+      expect(rows.map((r) => [r.symbol, r.cappedBy])).toEqual([
+        ['MEM', 'curve'],
+        ['FAI', null],
+        ['BAI', 'pool'],
+      ]);
+      expect(rows[0].usd).toBeCloseTo(7.5, 10);
+      expect(rows[1].usd).toBeCloseTo(2, 10);
+      expect(rows[2].usd).toBeCloseTo(0.0000005, 12);
     });
 
     it('has no values without the MAS price', () => {
       const rows = valueTokens(
         [token('AS1b', 'Beta', 1_000_000n), mas],
-        new Map([['AS1b', 3]]),
+        new Map([['AS1b', deep(3)]]),
         null,
       );
       expect(rows.map((r) => [r.symbol, r.usd])).toEqual([

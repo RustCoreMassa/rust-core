@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Args, JsonRpcPublicProvider } from '@massalabs/massa-web3';
+import type { PoolQuote } from '../dusa/dusa-prices';
 import { TOKEN_DECIMALS, launchPhase, spotPrice } from '../fairlaunch/curve';
 import { Launch } from '../fairlaunch/records';
 import { MAS_DECIMALS, MassaReader, READ_FINAL } from '../massa/massa-reader';
@@ -10,6 +11,19 @@ import { TokenReader } from './token-reader';
 
 /** Balance entries per get_datastore_entries request (the node caps the list of one request). */
 export const BALANCES_BATCH = 100;
+
+/**
+ * A token's price in MAS and the MAS behind it: its Dusa pool's MAS reserve, or the MAS in its
+ * bonding curve. Selling any amount can't bring in more than that MAS, so a balance is never
+ * valued above it (audit 2026-12-12 UI-1: anyone can make a pool of a few nanoMAS at any price).
+ */
+export interface TokenPrice {
+  /** MAS per whole token. */
+  readonly mas: number;
+  /** MAS in the pool or the curve the price comes from. */
+  readonly depthMas: number;
+  readonly source: 'pool' | 'curve';
+}
 
 /** A token of RustCore whose balance the dashboard reads (or MAS itself). */
 export interface BalanceCandidate {
@@ -26,8 +40,8 @@ export interface BalanceCandidate {
   readonly hidden: boolean;
   /** Its page in the app; null for MAS. */
   readonly link: readonly string[] | null;
-  /** MAS per whole token while it trades on its bonding curve (a memecoin before Dusa). */
-  readonly curvePrice: number | null;
+  /** Its price while it trades on its bonding curve (a memecoin before Dusa). */
+  readonly curvePrice: TokenPrice | null;
 }
 
 /** A candidate the wallet holds some of. */
@@ -40,6 +54,11 @@ export interface HeldToken extends BalanceCandidate {
 export interface ValuedToken extends HeldToken {
   /** The balance's value in USD; null without a price. */
   readonly usd: number | null;
+  /**
+   * Set when the balance at its price is worth more than the MAS behind that price: `usd` is
+   * then that MAS (an upper bound), and this says where it sits.
+   */
+  readonly cappedBy: 'pool' | 'curve' | null;
 }
 
 /** MAS as a row of the balance list (its own logo, no page). */
@@ -56,6 +75,20 @@ export function masHolding(balance: bigint): HeldToken {
     link: null,
     curvePrice: null,
     balance,
+  };
+}
+
+/** A Dusa pool's price, with the MAS in it. */
+export function poolTokenPrice(pool: PoolQuote): TokenPrice {
+  return { mas: pool.price, depthMas: fromUnits(pool.quoteReserve, MAS_DECIMALS), source: 'pool' };
+}
+
+/** A curve's price, with the MAS its sells can pay out. */
+export function curveTokenPrice(launch: Launch): TokenPrice {
+  return {
+    mas: spotPrice(launch),
+    depthMas: fromUnits(launch.masIn, MAS_DECIMALS),
+    source: 'curve',
   };
 }
 
@@ -105,7 +138,7 @@ export function balanceCandidates(
       hidden: launch.hidden,
       link: ['/launch', launch.id.toString()],
       // Until it moves to Dusa (graduated), the curve sets its price.
-      curvePrice: launchPhase(launch) === 'graduated' ? null : spotPrice(launch),
+      curvePrice: launchPhase(launch) === 'graduated' ? null : curveTokenPrice(launch),
     });
   for (const project of projects)
     if (project.kind === KIND_TOKEN)
@@ -140,22 +173,32 @@ export function heldTokens(
 }
 
 /**
- * What each holding is worth in USD — MAS at `masUsd`, a token at its price in MAS
- * (`masPerToken`, by address) times `masUsd` — in the list's order: MAS first, then the tokens
- * with a value, largest first, then those without one, by name.
+ * What each holding is worth in USD — MAS at `masUsd`, a token at its price in MAS (`prices`,
+ * by address) times `masUsd`, never above the MAS behind that price — in the list's order: MAS
+ * first, then the tokens with a value, largest first, then those without one, by name.
  */
 export function valueTokens(
   holdings: readonly HeldToken[],
-  masPerToken: ReadonlyMap<string, number>,
+  prices: ReadonlyMap<string, TokenPrice>,
   masUsd: number | null,
 ): ValuedToken[] {
-  const valued = holdings.map((holding) => {
-    const inMas = holding.kind === 'mas' ? 1 : masPerToken.get(holding.address);
-    const usd =
-      masUsd !== null && inMas !== undefined
-        ? fromUnits(holding.balance, holding.decimals) * inMas * masUsd
-        : null;
-    return { ...holding, usd };
+  const valued = holdings.map((holding): ValuedToken => {
+    if (masUsd === null) return { ...holding, usd: null, cappedBy: null };
+    if (holding.kind === 'mas')
+      return {
+        ...holding,
+        usd: fromUnits(holding.balance, holding.decimals) * masUsd,
+        cappedBy: null,
+      };
+    const price = prices.get(holding.address);
+    if (!price) return { ...holding, usd: null, cappedBy: null };
+    const inMas = fromUnits(holding.balance, holding.decimals) * price.mas;
+    const capped = inMas > price.depthMas;
+    return {
+      ...holding,
+      usd: (capped ? price.depthMas : inMas) * masUsd,
+      cappedBy: capped ? price.source : null,
+    };
   });
   return valued.sort((a, b) => {
     if (a.kind === 'mas' || b.kind === 'mas') return a.kind === 'mas' ? -1 : 1;

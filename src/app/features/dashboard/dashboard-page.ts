@@ -38,9 +38,11 @@ import { PHASE_LABELS, presalePhase, walletPresales } from '../../core/launchpad
 import {
   HeldToken,
   TokenBalances,
+  TokenPrice,
   balanceCandidates,
   heldTokens,
   masHolding,
+  poolTokenPrice,
   ValuedToken,
   valueTokens,
 } from '../../core/launchpad/token-balances';
@@ -139,8 +141,8 @@ export class DashboardPage {
   protected readonly held = signal<HeldToken[] | null>(null);
   /** What My Balance couldn't read (shown on that tab only). */
   protected readonly balanceNotice = signal<string | null>(null);
-  /** MAS per whole token, by token address, for the tokens priced so far. */
-  private readonly masPerToken = signal<ReadonlyMap<string, number>>(new Map());
+  /** Each token's price and the MAS behind it, by token address, for the tokens priced so far. */
+  private readonly tokenPrices = signal<ReadonlyMap<string, TokenPrice>>(new Map());
   /** USD per MAS; null until read, or where Dusa has no dollar pool. */
   private readonly masUsd = signal<number | null>(null);
   /** True while prices are being read. */
@@ -148,7 +150,7 @@ export class DashboardPage {
   /** The holdings with their value in USD, in the list's order. */
   protected readonly holdings = computed(() => {
     const held = this.held();
-    return held ? valueTokens(held, this.masPerToken(), this.masUsd()) : null;
+    return held ? valueTokens(held, this.tokenPrices(), this.masUsd()) : null;
   });
   /** The ring: each valued row's share and colour, the total. */
   protected readonly portfolio = computed(() => portfolio(this.holdings() ?? []));
@@ -206,14 +208,14 @@ export class DashboardPage {
         this.mine.set([null, null]);
         this.held.set(null);
         this.balanceNotice.set(null);
-        this.masPerToken.set(new Map());
+        this.tokenPrices.set(new Map());
         this.masUsd.set(null);
         this.pricing.set(false);
         this.active.set(null);
         if (demo && environment.demoBalance) {
-          const { held, masPerToken } = demoHoldings(environment.demoBalance);
+          const { held, prices } = demoHoldings(environment.demoBalance);
           this.held.set(held);
-          this.masPerToken.set(masPerToken);
+          this.tokenPrices.set(prices);
           this.masUsd.set(environment.demoBalance.masUsd);
         }
         this.nfts.set(null);
@@ -241,6 +243,13 @@ export class DashboardPage {
   }
 
   /** The colour of a row's value: its ring segment's. */
+  /** Why a value shows as "≤": its price comes from too little MAS to pay that much. */
+  protected cappedTitle(row: ValuedToken): string {
+    return row.cappedBy === 'curve'
+      ? 'Its bonding curve holds only this much MAS: selling all of it would bring no more.'
+      : 'Its Dusa pool holds only this much MAS: selling all of it would bring no more. Anyone can make a small pool at any price.';
+  }
+
   protected rowColor(row: ValuedToken): string | null {
     return this.portfolio().rows.get(holdingKey(row))?.color ?? null;
   }
@@ -397,8 +406,9 @@ export class DashboardPage {
 
   /**
    * MAS in USD and each token in MAS: a memecoin on its curve at the curve's price, any other
-   * token from its Dusa pools — one token at a time (the public RPC rejects bursts). A price that
-   * can't be read is left out: that token shows no value.
+   * token from its deepest Dusa pool — one token at a time (the public RPC rejects bursts), each
+   * with the MAS behind it (valueTokens caps the value there). A price that can't be read is left
+   * out: that token shows no value.
    */
   private async loadPrices(held: readonly HeldToken[], run: number): Promise<void> {
     this.pricing.set(true);
@@ -413,12 +423,15 @@ export class DashboardPage {
         if (token.kind === 'mas') continue;
         const price =
           token.curvePrice ??
-          (await this.prices.tokenMas(token.address, token.decimals).catch((err) => {
-            console.warn(`[dusa] ${token.symbol} price unread:`, err);
-            return null;
-          }));
+          (await this.prices
+            .tokenMas(token.address, token.decimals)
+            .then((pool) => pool && poolTokenPrice(pool))
+            .catch((err) => {
+              console.warn(`[dusa] ${token.symbol} price unread:`, err);
+              return null;
+            }));
         if (run !== this.run) return;
-        if (price !== null) this.masPerToken.update((m) => new Map(m).set(token.address, price));
+        if (price !== null) this.tokenPrices.update((m) => new Map(m).set(token.address, price));
       }
     } finally {
       if (run === this.run) this.pricing.set(false);

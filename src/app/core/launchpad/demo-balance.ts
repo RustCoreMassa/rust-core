@@ -1,6 +1,6 @@
 import { MAS_DECIMALS } from '../massa/massa-reader';
 import { toUnits } from '../utils/token-amount';
-import { HeldToken, masHolding } from './token-balances';
+import { HeldToken, TokenPrice, masHolding } from './token-balances';
 
 /**
  * Made-up holdings for My Balance (`environment.demoBalance`, development builds only): open
@@ -20,19 +20,26 @@ export interface DemoBalance {
     readonly balance: string;
     /** MAS per whole token; null = no price. */
     readonly masPrice: number | null;
+    /** MAS in its pool (a memecoin: its curve); none = more than any balance is worth. */
+    readonly masDepth?: number;
   }[];
 }
 
 /** The demo as the dashboard's balance state: rows (no links: the tokens don't exist) + prices. */
 export function demoHoldings(demo: DemoBalance): {
   held: HeldToken[];
-  masPerToken: Map<string, number>;
+  prices: Map<string, TokenPrice>;
 } {
-  const masPerToken = new Map<string, number>();
+  const prices = new Map<string, TokenPrice>();
   const held: HeldToken[] = [masHolding(toUnits(demo.mas, MAS_DECIMALS))];
   demo.tokens.forEach((token, i) => {
     const address = `demo-${i}`;
-    if (token.masPrice !== null) masPerToken.set(address, token.masPrice);
+    if (token.masPrice !== null)
+      prices.set(address, {
+        mas: token.masPrice,
+        depthMas: token.masDepth ?? Number.POSITIVE_INFINITY,
+        source: token.kind === 'meme' ? 'curve' : 'pool',
+      });
     held.push({
       kind: token.kind,
       imported: token.imported ?? false,
@@ -47,5 +54,5 @@ export function demoHoldings(demo: DemoBalance): {
       balance: toUnits(token.balance, token.decimals),
     });
   });
-  return { held, masPerToken };
+  return { held, prices };
 }

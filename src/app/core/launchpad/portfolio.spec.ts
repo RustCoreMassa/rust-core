@@ -10,7 +10,11 @@ import {
 } from './portfolio';
 import { ValuedToken, masHolding } from './token-balances';
 
-function row(address: string, usd: number | null): ValuedToken {
+function row(
+  address: string,
+  usd: number | null,
+  cappedBy: ValuedToken['cappedBy'] = null,
+): ValuedToken {
   return {
     ...masHolding(1n),
     kind: 'token',
@@ -19,9 +23,10 @@ function row(address: string, usd: number | null): ValuedToken {
     symbol: address.toUpperCase(),
     link: ['/tokens', address],
     usd,
+    cappedBy,
   };
 }
-const mas = (usd: number | null): ValuedToken => ({ ...masHolding(1n), usd });
+const mas = (usd: number | null): ValuedToken => ({ ...masHolding(1n), usd, cappedBy: null });
 
 describe('largestRemainder', () => {
   it('splits into whole parts that add up exactly', () => {
@@ -48,6 +53,7 @@ describe('portfolio', () => {
       ['b', 100, RING_COLORS[2]],
     ]);
     expect(p.slices.map((s) => s.fraction)).toEqual([0.6, 0.3, 0.1]);
+    expect(p.slices.map((s) => s.capped)).toEqual([false, false, false]);
     expect(p.rows.get('a')).toEqual({ color: RING_COLORS[1], tenths: 300, slice: 'a' });
     expect(p.rows.has('c')).toBe(false);
   });
@@ -68,6 +74,19 @@ describe('portfolio', () => {
       slice: OTHER_KEY,
     });
     expect(p.rows.get('t7')!.tenths).toBeGreaterThan(0);
+  });
+
+  it('marks a capped value, and the Other segment that holds one', () => {
+    const p = portfolio([mas(6), row('a', 3, 'pool')]);
+    expect(p.slices.map((s) => s.capped)).toEqual([false, true]);
+    const rows = [
+      mas(100),
+      ...Array.from({ length: 7 }, (_, i) => row(`t${i}`, 10 - i)),
+      row('t7', 1, 'curve'),
+    ];
+    const slices = portfolio(rows).slices;
+    expect(slices.slice(0, 6).some((s) => s.capped)).toBe(false);
+    expect(slices[6]).toMatchObject({ key: OTHER_KEY, capped: true });
   });
 
   it('keeps every colour for exactly 7 valued rows', () => {
@@ -101,19 +120,32 @@ describe('formatShare', () => {
 
 describe('demoHoldings', () => {
   it('turns the demo into rows without links and their prices', () => {
-    const { held, masPerToken } = demoHoldings({
+    const { held, prices } = demoHoldings({
       masUsd: 0.001,
       mas: '1.5',
       tokens: [
         { name: 'A', symbol: 'A', kind: 'meme', decimals: 6, balance: '2', masPrice: 3 },
         { name: 'B', symbol: 'B', kind: 'token', decimals: 0, balance: '5', masPrice: null },
+        {
+          name: 'C',
+          symbol: 'C',
+          kind: 'token',
+          decimals: 0,
+          balance: '1',
+          masPrice: 2,
+          masDepth: 1,
+        },
       ],
     });
     expect(held.map((h) => [h.kind, h.symbol, h.balance, h.link])).toEqual([
       ['mas', 'MAS', 1_500_000_000n, null],
       ['meme', 'A', 2_000_000n, null],
       ['token', 'B', 5n, null],
+      ['token', 'C', 1n, null],
     ]);
-    expect([...masPerToken]).toEqual([['demo-0', 3]]);
+    expect([...prices]).toEqual([
+      ['demo-0', { mas: 3, depthMas: Number.POSITIVE_INFINITY, source: 'curve' }],
+      ['demo-2', { mas: 2, depthMas: 1, source: 'pool' }],
+    ]);
   });
 });

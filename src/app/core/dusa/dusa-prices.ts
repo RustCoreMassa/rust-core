@@ -17,18 +17,23 @@ export interface PoolQuote {
 export const MAS_PRICE_TTL_MS = 60_000;
 
 /**
- * The price of the pool holding the most of the quote token, among pools with liquidity on both
- * sides; null when there is none. A pool empty on one side can sit at any price (anyone can
- * create one), so it never sets a value.
+ * The pool holding the most of the quote token, among pools with liquidity on both sides; null
+ * when there is none. A pool empty on one side can sit at any price (anyone can create one), so
+ * it never sets a value.
  */
-export function bestPrice(pools: readonly PoolQuote[]): number | null {
+export function bestPool(pools: readonly PoolQuote[]): PoolQuote | null {
   let best: PoolQuote | null = null;
   for (const pool of pools) {
     if (pool.baseReserve <= 0n || pool.quoteReserve <= 0n) continue;
     if (!(pool.price > 0) || !Number.isFinite(pool.price)) continue;
     if (!best || pool.quoteReserve > best.quoteReserve) best = pool;
   }
-  return best?.price ?? null;
+  return best;
+}
+
+/** bestPool's price; null without one. */
+export function bestPrice(pools: readonly PoolQuote[]): number | null {
+  return bestPool(pools)?.price ?? null;
 }
 
 const TOKEN_X = new TextEncoder().encode('TOKEN_X');
@@ -64,11 +69,14 @@ export class DusaPrices {
     return price;
   }
 
-  /** MAS per whole token, from its MAS pools; null without a pool with liquidity. */
-  async tokenMas(token: string, decimals: number): Promise<number | null> {
+  /**
+   * The token's deepest MAS pool (its price: MAS per whole token; its quote reserve: the MAS in
+   * it, smallest units); null without a pool with liquidity.
+   */
+  async tokenMas(token: string, decimals: number): Promise<PoolQuote | null> {
     const dusa = this.dusa();
     if (!dusa) return null;
-    return bestPrice(await this.quotes(token, decimals, dusa.wmas, WMAS_DECIMALS));
+    return bestPool(await this.quotes(token, decimals, dusa.wmas, WMAS_DECIMALS));
   }
 
   /** Every V2 pool of base/quote (blacklisted ones left out), one at a time. */
