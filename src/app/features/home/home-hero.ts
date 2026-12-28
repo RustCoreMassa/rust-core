@@ -1,15 +1,15 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { LINKS } from '../../core/links';
-import { CoreLattice } from './core-lattice';
+import { HeroGlobe } from './hero-globe';
 
 /**
- * The home page's opening: the promise on the left, the "core block" (the RustCore website's
- * lattice of on-chain blocks, ember orbits around it) on the right. No buttons: the tools and the
- * wallet section right below carry the actions.
+ * The home page's opening: the promise on the left, the globe (ember dots, orbits, the RustCore R
+ * at its core) on the right. No buttons: the tools and the wallet section right below carry the
+ * actions.
  */
 @Component({
   selector: 'app-home-hero',
-  imports: [CoreLattice],
+  imports: [HeroGlobe],
   templateUrl: './home-hero.html',
   styleUrl: './home-hero.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

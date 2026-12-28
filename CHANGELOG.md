@@ -44,6 +44,11 @@ contracts. Fixes from the 2026-11-05 audit: findings #3, #6, #10, #12 and #13; f
 
 ### Changed
 
+- Home: the hero's lattice of blocks gave way to a **globe** of ember dots — the land, orbits
+  and routes between cities, the RustCore R turning at its core — over the same ember and blue
+  light. Drag it, or turn it with the arrow keys; it spins slowly by itself, holds still for
+  reduced motion and rests while off screen. Plain WebGL in a chunk of its own (11 kB gzipped),
+  loaded after the page shows; without WebGL only the light stays.
 - Reads: the chain first everywhere, and the RustCore API only when a chain read fails — for
   the lists of tokens and collections, a project's page, a collection's NFTs, listing prices
   and sales figures, presales (the list, a presale's page with your share in it), a token's

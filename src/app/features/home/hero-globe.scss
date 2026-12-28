@@ -1,0 +1,95 @@
+/* The globe: a square stage; the canvas (144 %, for the orbits) and the light spill past it.
+   Colours of the dots and lines: the --globe-* variables, read by DotGlobe. */
+:host {
+  --globe-red: #ec0a2e;
+  --globe-orange: #ff5a1f;
+  --globe-amber: #ff8a2b;
+  --globe-line: #ff5533;
+  --globe-line-head: #ff8a2b;
+  position: relative;
+  justify-self: center;
+  display: block;
+  width: min(100%, 340px);
+  aspect-ratio: 1;
+}
+
+/* The hero's light behind the globe: ember at the heart, blue below left, orange above right
+   (the colours of the lattice it replaced). */
+.backdrop {
+  position: absolute;
+  inset: -30%;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 90, 54, 0.38) 0%, transparent 45%),
+    radial-gradient(circle at 25% 70%, rgba(67, 97, 255, 0.22) 0%, transparent 45%),
+    radial-gradient(circle at 78% 28%, rgba(255, 138, 61, 0.2) 0%, transparent 42%);
+  filter: blur(20px);
+  pointer-events: none;
+}
+
+/* The sphere's body: a dark tint that lets the light behind show through, warm inside, with an
+   ember rim (the reference's white disc, made for a white page, turned dark for this one). */
+.glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 34% 42%, rgba(255, 90, 31, 0.2), transparent 52%),
+    radial-gradient(circle at 70% 24%, rgba(236, 10, 46, 0.1), transparent 48%),
+    radial-gradient(closest-side, rgba(9, 9, 11, 0.6) 82%, rgba(255, 138, 43, 0.14) 100%);
+  animation: glow 7s ease-in-out infinite alternate;
+}
+
+canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 144%;
+  height: 144%;
+  transform: translate(-50%, -50%);
+  display: block;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+
+  &:focus {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--globe-orange);
+    outline-offset: -4px;
+  }
+
+  &.off {
+    visibility: hidden;
+  }
+}
+
+:host(.is-dragging) canvas {
+  cursor: grabbing;
+}
+
+@keyframes glow {
+  from {
+    opacity: 0.65;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+@media (max-width: 980px) {
+  :host {
+    width: min(60vw, 300px);
+  }
+}
