@@ -376,11 +376,6 @@ closed with a 1 000 000 000 MAS launch fee
 history, the operation ids, the minimum time or the holder discount; with buys still open on
 hidden launches) are in `deployments/history/` too.
 
-In December 2026 `buildnet.massa.net` sent each request to one of three nodes on two diverged
-chains. v1.1.0 is on the chain of 149.202.84.7 and 149.202.84.39, not on 149.202.65.130's; a page
-that reads it from the third node sees no contract. Scripts can be pinned to one node:
-`http://149.202.84.39:33035` answers the same JSON-RPC.
-
 The admin tools are on `/admin`, under the Launchpad's, for the Fair Launch admin wallet: status
 and pause, the settings (setConfig), the fees collected (withdrawFees), Hide / Unhide on each
 launch, and the two-step hand-over of the role.
