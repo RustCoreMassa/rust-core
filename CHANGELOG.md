@@ -12,8 +12,8 @@ Launchpad contract version it works with.
 ## [1.11.0] — 2026-12-12
 
 Works with the Launchpad contract **v1.8.0** (live on mainnet, unchanged) and the Fair Launch
-contracts **v1.0.0** (live on mainnet: its launches keep trading there) and **v1.1.0** (new: it
-takes the next launches). New token template **RC-Token v2** (audit 2026-11-05 #6): its admin
+contracts **v1.0.0** (live on mainnet: its launches keep trading there) and **v1.1.0** (new, live
+on mainnet since 2026-12-28 at `AS1X7qbtBggyX6vedYuy31afGv4vt5SvHzK65g8DUkEzLrKkAa8R`: it takes the launches from #3). New token template **RC-Token v2** (audit 2026-11-05 #6): its admin
 uploads it on each Launchpad (Admin → Templates), and until then the app keeps token launches
 waiting there. The RustCore API 1.3.0 serves what the app falls back on, for both Fair Launch
 contracts. Fixes from the 2026-11-05 audit: findings #3, #6, #10, #12 and #13; from the

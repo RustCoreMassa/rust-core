@@ -8,7 +8,7 @@ allocation, no owner.
 | | |
 |---|---|
 | Contract | `smart-contract/assembly/contracts/fair-launch.ts` (**v1.1.0**), separate from the Launchpad; its token template `assembly/contracts/rc-meme.ts` (RC-Meme v1, source frozen in `public/templates/rc-meme/v1`) |
-| Mainnet | v1.0.0 at `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (2026-11-17, `deployments/fair-launch-mainnet.json`): launches #1 and #2, which keep trading there. v1.1.0 takes the next launches once deployed. Settings: 50 MAS launch fee, 1 % on trades, 2 % at graduation, 100 000 MAS target, 24 h on the curve at least |
+| Mainnet | v1.1.0 at `AS1X7qbtBggyX6vedYuy31afGv4vt5SvHzK65g8DUkEzLrKkAa8R` (2026-12-28, `deployments/fair-launch-mainnet.json`): the launches from #3. v1.0.0 at `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (2026-11-17, `deployments/history/fair-launch-mainnet-v1.0.0.json`): launches #1 and #2, which keep trading there; its launch fee is 1 000 000 000 MAS. Settings of both: 50 MAS launch fee, 1 % on trades, 2 % at graduation, 100 000 MAS target, 24 h on the curve at least |
 | Libraries | `assembly/lib/fairlaunch/curve.ts` (math), `assembly/lib/fairlaunch/records.ts` (records) |
 | Tests | `assembly/__tests__/curve.spec.ts`, `assembly/__tests__/fair-launch.spec.ts`, `assembly/__tests__/rc-meme.spec.ts` |
 | App | `src/app/core/fairlaunch/` (records mirror, curve mirror, reader, `contracts.ts`: which contract holds a launch), `src/app/features/fair-launch/` (pages `/launch`, `/launch/new`, `/launch/:id`) |
@@ -26,7 +26,7 @@ reach so nothing new lands there (pausing would stop its buys too).
 | Version | Launches | What changed |
 |---|---|---|
 | v1.0.0 | mainnet #1–#2 | — |
-| v1.1.0 | from the next id on | Its own token template, RC-Meme, kept from its deployment; the Dusa pool is created with the launch and the token goes only to wallets until the graduation, so nobody can block the graduation with a pool made in advance (audit of 2026-12-12, FL-1); a sold-out launch not on Dusa 7 days later reopens to sells; the Launchpad and Dusa addresses can't change; a lock on buys and sells |
+| v1.1.0 | mainnet from #3 (buildnet from #2) | Its own token template, RC-Meme, kept from its deployment; the Dusa pool is created with the launch and the token goes only to wallets until the graduation, so nobody can block the graduation with a pool made in advance (audit of 2026-12-12, FL-1); a sold-out launch not on Dusa 7 days later reopens to sells; the Launchpad and Dusa addresses can't change; a lock on buys and sells |
 
 **Ids go on from one contract to the next.** v1.1.0 is deployed with `firstId` = the previous
 contract's `count` + 1 and with that contract's address (`previous`), whose symbols stay taken.

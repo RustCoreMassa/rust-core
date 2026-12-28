@@ -105,7 +105,14 @@ export const NETWORKS: Readonly<Record<NetworkId, NetworkConfig>> = {
       usd: { token: 'AS1hCJXjndR4c9vekLWsXGnrdigp4AaZ7uYG3UKFzzKnWVsrNLPJ', decimals: 6 },
     },
     fairLaunches: [
-      // smart-contract/deployments/fair-launch-mainnet.json (v1.0.0, deployed 2026-11-17).
+      // smart-contract/deployments/fair-launch-mainnet.json (v1.1.0, deployed 2026-12-28).
+      {
+        address: 'AS1X7qbtBggyX6vedYuy31afGv4vt5SvHzK65g8DUkEzLrKkAa8R',
+        firstId: 3n,
+        version: '1.1.0',
+      },
+      // smart-contract/deployments/history/fair-launch-mainnet-v1.0.0.json (deployed 2026-11-17):
+      // launches #1 and #2, which keep trading there; its launch fee is out of reach.
       {
         address: 'AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3',
         firstId: 1n,

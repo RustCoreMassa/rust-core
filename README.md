@@ -57,9 +57,10 @@ four principles:
 > on Dusa, with a contract of its own: v1.0.0 at
 > `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (no upgrade function, not audited yet
 > either). New in 1.11: **My Balance** on My dashboard, with prices from Dusa, the RustCore
-> API as a fallback whenever the chain doesn't answer, and Fair Launch **v1.1.0** for the next
-> launches: their Dusa pool is created with the launch and the token goes only to wallets until
-> the move, so nobody can keep a launch from listing itself (v1.0.0 keeps trading its own).
+> API as a fallback whenever the chain doesn't answer, and Fair Launch **v1.1.0** at
+> `AS1X7qbtBggyX6vedYuy31afGv4vt5SvHzK65g8DUkEzLrKkAa8R` for the launches from #3: their Dusa pool is
+> created with the launch and the token goes only to wallets until the move, so nobody can keep a
+> launch from listing itself (v1.0.0 keeps trading its own).
 
 ## What you can do
 
