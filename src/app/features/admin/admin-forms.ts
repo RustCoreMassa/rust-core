@@ -1,7 +1,23 @@
 import { StorageCost } from '@massalabs/massa-web3';
-import { LaunchpadConfig } from '../../core/launchpad/records';
+import { LaunchpadConfig, Project } from '../../core/launchpad/records';
 import { formatUnits } from '../../core/utils/token-amount';
 import { priceNano } from '../create/collection-draft';
+
+/**
+ * Whether the record read from the chain right before an admin action is the one on screen:
+ * same contract, symbol (the removal confirmation) and flags (what Verify / Hide will set).
+ */
+export function sameProject(
+  shown: Pick<Project, 'address' | 'symbol' | 'verified' | 'hidden'>,
+  onChain: Pick<Project, 'address' | 'symbol' | 'verified' | 'hidden'>,
+): boolean {
+  return (
+    shown.address === onChain.address &&
+    shown.symbol === onChain.symbol &&
+    shown.verified === onChain.verified &&
+    shown.hidden === onChain.hidden
+  );
+}
 
 /** The contract's cap on the presale fee (rules.ts MAX_PRESALE_FEE_BPS). */
 export const MAX_PRESALE_FEE_BPS = 1_000;

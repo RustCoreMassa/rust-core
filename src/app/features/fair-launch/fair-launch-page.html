@@ -10,6 +10,9 @@
     </div>
   } @else {
     @let l = launch()!;
+    @if (fromApi(); as from) {
+      <app-api-note [syncedAt]="from.syncedAt" (retry)="retry()" />
+    }
     <div class="layout">
       <div class="main">
         <div class="card head">
@@ -120,8 +123,17 @@
             </div>
             <div>
               <dt>Template</dt>
-              <dd class="mono">RC-Token v{{ l.templateVersion }} · {{ hash().slice(0, 12) }}…</dd>
+              <dd class="mono">
+                {{ tokenSource() ?? 'Unknown code, no RustCore source' }} ·
+                {{ hash().slice(0, 12) }}…
+              </dd>
             </div>
+            @if (locked()) {
+              <div>
+                <dt>Transfers</dt>
+                <dd>Wallets only, until the move to Dusa</dd>
+              </div>
+            }
             <div>
               <dt>Created</dt>
               <dd>
@@ -154,76 +166,7 @@
                   Sell
                 </button>
               </div>
-              @if (!wallet.connected()) {
-                <button class="btn btn-red btn-block" type="button" (click)="connect()">
-                  Connect wallet
-                </button>
-              } @else {
-                @if (balance() !== null) {
-                  <p class="muted">You hold {{ whole(balance()!) }} {{ l.symbol }}.</p>
-                }
-                @if (side() === 'buy' && l.hidden) {
-                  <p class="notice">Buying is closed on this launch. You can still sell.</p>
-                }
-                <label class="field">
-                  <span>{{ side() === 'buy' ? 'Spend (MAS)' : 'Sell (' + l.symbol + ')' }}</span>
-                  <div class="with-max">
-                    <input
-                      class="input"
-                      inputmode="decimal"
-                      [value]="amount()"
-                      (input)="setAmount($event)"
-                    />
-                    @if (side() === 'sell') {
-                      <button class="btn btn-ghost btn-sm" type="button" (click)="useAll()">
-                        All
-                      </button>
-                    }
-                  </div>
-                  @if (amountError(); as e) {
-                    <span class="error">{{ e }}</span>
-                  } @else if (previewText(); as text) {
-                    <span class="hint">{{ text }}</span>
-                  }
-                </label>
-                <button
-                  class="btn btn-red btn-block"
-                  type="button"
-                  [disabled]="
-                    !!busy() ||
-                    !amountUnits() ||
-                    !!amountError() ||
-                    wallet.networkMismatch() ||
-                    (side() === 'buy' && l.hidden)
-                  "
-                  (click)="trade()"
-                >
-                  @switch (busy()) {
-                    @case ('approve') {
-                      Allow the sale in your wallet (1/2)…
-                    }
-                    @case ('sell') {
-                      Confirm the sale in your wallet…
-                    }
-                    @case ('buy') {
-                      Confirm in your wallet…
-                    }
-                    @default {
-                      {{ side() === 'buy' ? 'Buy' : 'Sell' }}
-                    }
-                  }
-                </button>
-                @if (waitsUntil(); as until) {
-                  <p class="hint">
-                    Until {{ until | date: 'MMM d, HH:mm' }} the curve keeps its last token: it
-                    can't sell out, nor move to Dusa, before then.
-                  </p>
-                }
-                <p class="hint">
-                  Accepts a price move of up to 2%. A sell takes two signatures the first time: one
-                  to allow the curve to take the tokens back.
-                </p>
-              }
+              <ng-container *ngTemplateOutlet="tradeForm" />
             }
             @case ('complete') {
               <h2>Moving to Dusa</h2>
@@ -231,16 +174,33 @@
                 The curve sold out. The contract booked its own move to Dusa a few seconds later; if
                 it hasn't happened, anyone can do it now and keeps what the pool's costs didn't use.
               </p>
+              @if (exitAt(); as at) {
+                @if (exitOpen()) {
+                  <p class="notice">
+                    It didn't move to Dusa within 7 days of its sell-out, so sells are open again:
+                    you can sell your {{ l.symbol }} back to the curve. A sale reopens the curve;
+                    when it sells out again, it moves to Dusa.
+                  </p>
+                  <ng-container *ngTemplateOutlet="tradeForm" />
+                } @else {
+                  <p class="hint">
+                    If it isn't on Dusa by {{ at | date: 'MMM d, HH:mm' }}, sells reopen, so holders
+                    can take their MAS back.
+                  </p>
+                }
+              }
               @if (wallet.connected()) {
                 <button
-                  class="btn btn-red btn-block"
+                  class="btn btn-block"
                   type="button"
+                  [class.btn-red]="!exitOpen()"
+                  [class.btn-ghost]="exitOpen()"
                   [disabled]="!!busy()"
                   (click)="graduate()"
                 >
                   {{ busy() === 'graduate' ? 'Confirm in your wallet…' : 'Move it to Dusa' }}
                 </button>
-              } @else {
+              } @else if (!exitOpen()) {
                 <button class="btn btn-ghost btn-block" type="button" (click)="connect()">
                   Connect wallet
                 </button>
@@ -266,6 +226,85 @@
               <p class="hint">Pool <app-explorer-link [value]="l.pair" /></p>
             }
           }
+          <ng-template #tradeForm>
+            @if (!wallet.connected()) {
+              <button class="btn btn-red btn-block" type="button" (click)="connect()">
+                Connect wallet
+              </button>
+            } @else {
+              @if (balance() !== null) {
+                <p class="muted">You hold {{ whole(balance()!) }} {{ l.symbol }}.</p>
+              }
+              @if (tradeSide() === 'buy' && l.hidden) {
+                <p class="notice">Buying is closed on this launch. You can still sell.</p>
+              }
+              <label class="field">
+                <span>{{ tradeSide() === 'buy' ? 'Spend (MAS)' : 'Sell (' + l.symbol + ')' }}</span>
+                <div class="with-max">
+                  <input
+                    class="input"
+                    inputmode="decimal"
+                    [value]="amount()"
+                    (input)="setAmount($event)"
+                  />
+                  @if (tradeSide() === 'sell') {
+                    <button class="btn btn-ghost btn-sm" type="button" (click)="useAll()">
+                      All
+                    </button>
+                  }
+                </div>
+                @if (amountError(); as e) {
+                  <span class="error">{{ e }}</span>
+                } @else if (previewText(); as text) {
+                  <span class="hint">{{ text }}</span>
+                }
+              </label>
+              <button
+                class="btn btn-red btn-block"
+                type="button"
+                [disabled]="
+                  !!busy() ||
+                  !amountUnits() ||
+                  !!amountError() ||
+                  wallet.networkMismatch() ||
+                  (tradeSide() === 'buy' && l.hidden)
+                "
+                (click)="trade()"
+              >
+                @switch (busy()) {
+                  @case ('approve') {
+                    Allow the sale in your wallet (1/2)…
+                  }
+                  @case ('sell') {
+                    Confirm the sale in your wallet…
+                  }
+                  @case ('buy') {
+                    Confirm in your wallet…
+                  }
+                  @default {
+                    {{ tradeSide() === 'buy' ? 'Buy' : 'Sell' }}
+                  }
+                }
+              </button>
+              @if (waitsUntil(); as until) {
+                <p class="hint">
+                  Until {{ until | date: 'MMM d, HH:mm' }} the curve keeps its last token: it can't
+                  sell out, nor move to Dusa, before then.
+                </p>
+              }
+              <p class="hint">
+                Accepts a price move of up to 2%. A sell takes two signatures the first time: one to
+                allow the curve to take the tokens back.
+              </p>
+              @if (locked()) {
+                <p class="hint">
+                  Until the move to Dusa, {{ l.symbol }} goes to wallets only: you can send it to
+                  another wallet or sell it back here, but no contract (an exchange, a pool, an app)
+                  can take it.
+                </p>
+              }
+            }
+          </ng-template>
           @if (notice(); as text) {
             <div class="notice" role="status">{{ text }}</div>
           }

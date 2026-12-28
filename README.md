@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.10.2" src="https://img.shields.io/badge/version-1.10.2-brightgreen" />
+  <img alt="Version 1.11.0" src="https://img.shields.io/badge/version-1.11.0-brightgreen" />
   <img alt="Network: Massa" src="https://img.shields.io/badge/network-Massa-red" />
   <img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-blue" />
 </p>
@@ -38,7 +38,9 @@ four principles:
   contracts it launched. There is no RustCore server to go down, censor or leak data. Large
   collections (500 NFTs and more) and the marketplace are read faster through the read-only
   [RustCore API](#public-api), a cache of the chain — and from the chain again whenever it is
-  down or behind.
+  down or behind. The other way round, when the chain doesn't answer, the app takes what it
+  shows from the API (the registry, collections, presales, tokens, fees, Fair launches and your
+  own dashboard), and says so. Checks before a transaction stay on the chain.
 - **Everything is verifiable.** Launches use versioned templates whose code is published here
   and whose hash is recorded on-chain. You can download the original code of any launch and
   rebuild it byte for byte. Imported or modified contracts are marked as such.
@@ -46,7 +48,7 @@ four principles:
   The Launchpad's own code can only change after a **72-hour public delay**, and its admin can
   never touch presale funds — only the fees collected.
 
-> **Version 1.10.2** ([what's new](CHANGELOG.md)). The Launchpad contract **v1.8.0** is live
+> **Version 1.11.0** ([what's new](CHANGELOG.md)). The Launchpad contract **v1.8.0** is live
 > on Massa **mainnet** at `AS1LbJFfhZpq8DehV7Uw5XQxCyfXtwgUUoiZSTsHcyhEGB7RPWyP`, upgraded in
 > place (v1.0.0 → v1.3.1 on 2026-10-17, → v1.4.0 on 2026-10-27, → v1.8.0 with presale
 > whitelists, vesting and presale tokens taken back by their owner on 2026-11-08), each time
@@ -54,7 +56,11 @@ four principles:
 > small amounts. New in 1.10: **Fair Launch**, memecoins on a bonding curve that list themselves
 > on Dusa, with a contract of its own: v1.0.0 at
 > `AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3` (no upgrade function, not audited yet
-> either).
+> either). New in 1.11: **My Balance** on My dashboard, with prices from Dusa, the RustCore
+> API as a fallback whenever the chain doesn't answer, and Fair Launch **v1.1.0** at
+> `AS1X7qbtBggyX6vedYuy31afGv4vt5SvHzK65g8DUkEzLrKkAa8R` for the launches from #3: their Dusa pool is
+> created with the launch and the token goes only to wallets until the move, so nobody can keep a
+> launch from listing itself (v1.0.0 keeps trading its own).
 
 ## What you can do
 
@@ -67,8 +73,9 @@ four principles:
 | 💱 **Trade on Dusa** | Your token's pools on Dusa, Massa's exchange, with their price; create a pool and add liquidity from the token's page. |
 | 🚀 **Run a presale** | Sell your token for MAS with a soft and hard cap, optionally to a whitelist first and with vesting for the tokens. Success: contributors claim their tokens. Failure: they take their MAS back. Nobody can touch the MAS in between. |
 | 📊 **Tokenomics** | Show how your token's supply is split — team, liquidity, community… — as a chart on its page, with the live balance of each address you name. Declared at launch or anytime later; checked to add up to the supply. |
+| 👛 **My dashboard** | Your MAS and every token of RustCore you hold — launched, imported (marked) or a Fair launch memecoin — valued with prices from Dusa, with a ring of how your total splits; your NFTs; then your launches and imports, listings and presales. |
 | ✏️ **Edit & download** | Change your project's description, logo and links anytime, and download the original contract code as a zip. |
-| 🎢 **Fair launch** | A memecoin in one transaction, no capital needed: 1 B tokens, no owner. 800 M sell on a bonding curve whose price rises with each buy; when it sells out (at the earliest a set time after its launch, 24 h on mainnet), the contract lists the token on Dusa by itself with the last 200 M tokens and the MAS raised, and locks that liquidity for good. Each launch has a live price chart, its trades and its top holders, all read from the chain. How it works: [docs/FAIR_LAUNCH.md](docs/FAIR_LAUNCH.md). |
+| 🎢 **Fair launch** | A memecoin in one transaction, no capital needed: 1 B tokens, no owner. 800 M sell on a bonding curve whose price rises with each buy; when it sells out (at the earliest a set time after its launch, 24 h on mainnet), the contract lists the token on Dusa by itself with the last 200 M tokens and the MAS raised, and locks that liquidity for good. The Dusa pool is created with the launch and, until the move, the token goes only to wallets, so nobody can block it; a curve still not on Dusa a week after selling out takes sells again. Each launch has a live price chart, its trades and its top holders, all read from the chain. How it works: [docs/FAIR_LAUNCH.md](docs/FAIR_LAUNCH.md). |
 | 🔒 **Mutable or immutable** | Choose at launch whether you can ever upgrade your contract's code. Immutable means nobody — you included — can change it. |
 | 🏠 **RustCore, in one place** | The home page gathers what the RustCore site used to show: RustCore Wallet and where to get it, the Core Keepers membership NFT, the fees, what shipped, the roadmap and the FAQ. New tools join this app as they ship. |
 
@@ -88,8 +95,8 @@ four principles:
    `rustcore.massa` through any DeWeb gateway or [Massa Station](https://station.massa.net/) —
    then click **Connect wallet** and pick your wallet.
 4. **Create** a token or a collection from the menu, or browse **Tokens**, **Collections**,
-   **Marketplace** and **Presales**. Your launches, NFTs and contributions are under
-   **My dashboard**.
+   **Marketplace** and **Presales**. Your token balances, NFTs, launches and contributions are
+   under **My dashboard**.
 
 RustCore is hosted on [DeWeb](https://docs.massa.net/docs/deweb/home), Massa's
 decentralized web: its files are stored on-chain, so there is no RustCore web server to take
@@ -111,11 +118,13 @@ and the storage your transaction uses (shown before you sign, the unused part re
 On top of the fee, a launch pays the storage of its new contract (about 4–5 MAS). The values
 live in the Launchpad contract (its `config`, readable by anyone) and may change; each
 operation shows its cost before you sign, and a change never reaches presales or listings
-already created.
+already created. The launch and import fees have no cap in the contract: they follow the price
+of MAS, and every change is announced publicly first. A transaction can never take more MAS
+than your wallet showed you.
 
 **Fair launch** (in the Fair Launch contract's config, readable by anyone): 50 MAS to launch
-a memecoin (less the holder discount below), 1% of every buy and sell on the curve, and 2% of
-the MAS raised when it moves to Dusa. The MAS in a curve belongs to its holders: the admin can
+a memecoin (less the holder discount below) plus the storage of its Dusa pool (~9.4 MAS, kept
+by Dusa), 1% of every buy and sell on the curve, and 2% of the MAS raised when it moves to Dusa. The MAS in a curve belongs to its holders: the admin can
 withdraw only the fees.
 
 **Holder discount** (Launchpad v1.4.0): whoever holds at least one NFT of the RustCore
@@ -153,7 +162,7 @@ the Launchpad's development.
 | The DeWeb gateway you open RustCore from | Delivers the app itself. Some gateways add their own "hosted on chain" label to the page; the app's security policy blocks its script, so it stays hidden. |
 | `mainnet.massa.net` / `buildnet.massa.net` | Massa's public nodes: every read (Dusa's pools included), and the transactions you sign. |
 | Your wallet | Only after you click **Connect wallet**: the RustCore Wallet / Bearby / MetaMask extensions inside your browser, and Massa Station's local server (`station.massa`, `localhost:8080`). Nothing connects on its own. |
-| `api.rustcoremassa.com` | The read-only RustCore API (mainnet): `/status`, the holders and listing prices of collections of 500 NFTs and more, the marketplace's listings, an NFT's older sales, and the NFTs your address holds (My NFTs). Public chain data only, no cookies; like any web server, it sees your IP address. The app falls back to the chain if it doesn't answer. |
+| `api.rustcoremassa.com` | The read-only RustCore API (mainnet): `/status`, the holders and listing prices of collections of 500 NFTs and more, the marketplace's listings, an NFT's older sales, and the NFTs your address holds (My NFTs); and, only when the chain doesn't answer, the lists of tokens and collections, a project's record, a collection's NFTs, prices, sales figures and mint settings, presales, a token's contract, holders and tokenomics, the Launchpad's fees and discount, the Fair launches with their trades, and your token balances, launches, listings and presales. Public chain data only, no cookies; like any web server, it sees your IP address. The app falls back to the chain if it doesn't answer. |
 | `ipfs.io` | Public IPFS gateway for `ipfs://` images and NFT metadata. |
 | The `https://` addresses project owners chose | Their logos, banners, NFT metadata and images. Requested without a referrer or cookies. |
 
@@ -266,10 +275,7 @@ the links. Pin your files so they stay online.
 - [x] Dusa: a token's pools and price on its page; create a pool and add liquidity (v1.7.0)
 - [x] Presale tokens go back to their owner in a separate step: a token's code can no longer
       lock refunds (v1.8.0)
-- [ ] Presale liquidity on Dusa, added and locked by the Launchpad
-- [ ] Token payments on the marketplace
 - [x] An indexer for very large collections, and a [public API](#public-api)
-- [ ] Independent security audit
 - [x] RustCore Wallet connection
 
 **Phase 3 — RustCore, one app** *(in progress)*
@@ -280,13 +286,17 @@ the links. Pin your files so they stay online.
 - [ ] More tools for the Massa ecosystem, in this app
 
 **Phase 4 — Fair launch** *(live)*
-- [x] Memecoins on a bonding curve, no capital needed, no owner (contract v1.0.0)
+- [x] Memecoins on a bonding curve, no capital needed, no owner (contract v1.0.0, then v1.1.0)
 - [x] Listed on Dusa by the contract itself, its liquidity locked for good
 - [x] Live price chart, trades and top holders, read from the chain
 - [x] A least time on the curve before the move to Dusa; Core Keepers discount on the launch fee
 - [x] Admin tools: hide a launch (no more buys, sells stay open), settings, fees
 - [x] The Fair Launch contract on mainnet (1.10)
-- [ ] Independent security audit
+- [x] A move to Dusa nobody can block: the pool created with the launch, the token only in
+      wallets until then, sells reopened if it still isn't on Dusa a week later (v1.1.0, 1.11)
+
+**Beyond**
+- [ ] Independent security audit of RustCore: the Launchpad and Fair Launch contracts
 
 ## Community
 

@@ -1,4 +1,4 @@
-import { Args, bytesToU64, stringToBytes, u16ToBytes, u32ToBytes } from '@massalabs/as-types';
+import { Args, bytesToU64, stringToBytes, u16ToBytes, u64ToBytes } from '@massalabs/as-types';
 import {
   Address,
   Storage,
@@ -12,6 +12,7 @@ import {
   mockTransferredCoins,
   resetStorage,
   setDeployContext,
+  sha256,
 } from '@massalabs/massa-as-sdk';
 import {
   acceptAdmin,
@@ -21,32 +22,40 @@ import {
   constructor,
   count,
   createLaunch,
+  CREATE_PAIR_COINS,
+  EXIT_DELAY_MS,
   fees,
+  firstId,
   getLaunch,
   getLaunches,
   getLaunchesBy,
   getTrades,
   graduate,
+  GRADUATION_RESERVE,
   launchOfToken,
   pendingAdmin,
+  previous,
   quoteBuyOf,
   quoteSellOf,
   sell,
   setConfig,
   setHidden,
   TOKEN_TRANSFER_DEPOSIT,
+  tokenTemplate,
   transferAdmin,
   withdrawFees,
 } from '../contracts/fair-launch';
-import {
-  KIND_TOKEN,
-  symbolKey,
-  templateCodeKey,
-  templateHashKey,
-  templateVersionKey,
-} from '../lib/launchpad/keys';
+import { symbolKey } from '../lib/launchpad/keys';
 import { ProjectInfo } from '../lib/launchpad/records';
-import { CURVE_TOKENS, feeOf, quoteBuy, virtualMasFor } from '../lib/fairlaunch/curve';
+import {
+  CURVE_TOKENS,
+  POOL_TOKENS,
+  binForPrice,
+  feeOf,
+  quoteBuy,
+  quoteSell,
+  virtualMasFor,
+} from '../lib/fairlaunch/curve';
 import {
   FairConfig,
   Launch,
@@ -66,6 +75,8 @@ const OTHER_PAIR = 'AS127Lxdux4HCUkZL89SrRYR5kq2u8t64Jt3aYj786t6fBF1cZGcu';
 const ADMIN = 'AU12UBnqTHDQALpocVBnkPNy7y5CndUJQTLutaVDDFgMJcq5kQiKq';
 const ALICE = 'AU12BqZEQ6sByhRLyEuf0YbQmcF2PsDdkNNG1akBJu9XcjZA1e8';
 const BOB = 'AUDeadBeefDeadBeefDeadBeefDeadBeefDeadBeefDeadBOObs';
+/** The Fair Launch contract before this one (its launches keep their ids and symbols). */
+const PREVIOUS = 'AS1PreviousPreviousPreviousPreviousPreviousPrevi1';
 
 const MAS: u64 = 1_000_000_000;
 const CREATION_FEE: u64 = 2 * MAS;
@@ -117,19 +128,19 @@ function done(): void {
   mockTransferredCoins(0);
 }
 
-/** The Launchpad's token template (version 1), as the Fair Launch reads it. */
-function launchpadTemplate(): void {
-  const lp = new Address(LAUNCHPAD);
-  Storage.setOf(lp, templateVersionKey(KIND_TOKEN), u32ToBytes(1));
-  Storage.setOf(lp, templateCodeKey(KIND_TOKEN, 1), TOKEN_CODE);
-  Storage.setOf<StaticArray<u8>>(lp, templateHashKey(KIND_TOKEN, 1), [9, 9, 9]);
+function deployArgs(
+  cfg: FairConfig,
+  first: u64 = 1,
+  prev: string = '',
+  code: StaticArray<u8> = TOKEN_CODE,
+): StaticArray<u8> {
+  return new Args().add(cfg).add(code).add(first).add(prev).serialize();
 }
 
-function deploy(cfg: FairConfig = testConfig()): void {
+function deploy(cfg: FairConfig = testConfig(), first: u64 = 1, prev: string = ''): void {
   resetStorage();
-  launchpadTemplate();
   setDeployContext(ADMIN);
-  constructor(new Args().add(cfg).serialize());
+  constructor(deployArgs(cfg, first, prev));
   mockAdminContext(false);
 }
 
@@ -146,12 +157,21 @@ function discountAnswer(bps: u16 = 0): StaticArray<u8> {
   return u16ToBytes(bps);
 }
 
-/** Alice launches `symbol` (with an optional dev buy); returns the launch. */
-function aliceLaunches(symbol: string = 'CRAB', devBuy: u64 = 0, discountBps: u16 = 0): Launch {
-  pay(ALICE, CREATION_FEE + DEPOSIT + devBuy + devBuy / 50 + MAS);
+/** What creating a launch costs in the vm-mock (no storage costs there). */
+const LAUNCH_COST: u64 = CREATION_FEE + DEPOSIT + CREATE_PAIR_COINS;
+
+/** The calls a launch makes before its dev buy, as the vm-mock answers them. */
+function launchCalls(discountBps: u16 = 0): void {
   mockScCall(discountAnswer(discountBps)); // the Launchpad's getHolderDiscount
   mockScCall([]); // the token's constructor
-  mockScCall([]); // renounceOwnership
+  mockScCall([]); // Dusa's createLBPair
+  mockScCall(pairList([20], [PAIR])); // getAllLBPairs: the new pool
+}
+
+/** Alice launches `symbol` (with an optional dev buy); returns the launch. */
+function aliceLaunches(symbol: string = 'CRAB', devBuy: u64 = 0, discountBps: u16 = 0): Launch {
+  pay(ALICE, LAUNCH_COST + devBuy + devBuy / 50 + MAS);
+  launchCalls(discountBps);
   if (devBuy > 0) mockScCall([]); // transfer of the dev buy
   createLaunch(launchArgs(symbol, devBuy));
   done();
@@ -198,6 +218,29 @@ function sellOut(id: u64): void {
   buyAs(BOB, id, 2 * TARGET);
 }
 
+/** The bin a launch's pool is created at (TARGET, GRADUATION_FEE_BPS), as the contract plans it. */
+function plannedBin(step: u32 = 20): u32 {
+  const poolMas = TARGET - feeOf(TARGET, GRADUATION_FEE_BPS) - GRADUATION_RESERVE;
+  return binForPrice(poolMas, POOL_TOKENS, step);
+}
+
+/** `user` graduates launch `id`; Dusa answers that its pool's active bin is `activeId`. */
+function graduateAs(user: string, id: u64 = 1, activeId: u32 = plannedBin()): void {
+  pay(user, 0);
+  mockScCall(new Args().add(activeId).serialize()); // getPairInformation: activeId first
+  mockScCall([]); // openTransfers on the token
+  mockScCall([]); // increaseAllowance
+  mockScCall([]); // addLiquidityMAS
+  graduate(new Args().add(id).serialize());
+  done();
+}
+
+/** Launch `id`'s sell quote: mas after fee, fee. */
+function sellQuote(id: u64, tokens: u64): u64[] {
+  const quote = new Args(quoteSellOf(new Args().add(id).add(tokens).serialize()));
+  return [quote.nextU64().unwrap(), quote.nextU64().unwrap()];
+}
+
 describe('Deployment', () => {
   test('the deployer is the admin and the config is stored', () => {
     deploy();
@@ -207,6 +250,31 @@ describe('Deployment', () => {
     expect(cfg.targetMas).toBe(TARGET);
     expect(cfg.binSteps).toStrictEqual([20, 50]);
     expect(bytesToU64(count([]))).toBe(0);
+    expect(new Args(firstId([])).nextU64().unwrap()).toBe(1);
+    expect(previous([]).length).toBe(0);
+  });
+
+  test('keeps RC-Meme’s bytecode and tells its hash', () => {
+    deploy();
+    expect(Storage.get(stringToBytes('code'))).toStrictEqual(TOKEN_CODE);
+    const template = new Args(tokenTemplate([]));
+    expect(template.nextString().unwrap()).toBe('RC-Meme');
+    expect(template.nextU32().unwrap()).toBe(1);
+    expect(template.nextBytes().unwrap()).toStrictEqual(sha256(TOKEN_CODE));
+  });
+
+  throws('no token code', () => {
+    resetStorage();
+    setDeployContext(ADMIN);
+    constructor(deployArgs(testConfig(), 1, '', []));
+  });
+
+  throws('a first launch id of 0', () => {
+    deploy(testConfig(), 0);
+  });
+
+  throws('an invalid previous contract', () => {
+    deploy(testConfig(), 1, 'nope');
   });
 
   throws('a trade fee above 2 %', () => {
@@ -246,7 +314,9 @@ describe('Creating a launch', () => {
     expect(l.creator).toBe(ALICE);
     expect(l.symbol).toBe('CRAB');
     expect(l.templateVersion).toBe(1);
-    expect(l.templateHash).toStrictEqual([9, 9, 9]);
+    expect(l.templateHash).toStrictEqual(sha256(TOKEN_CODE));
+    expect(l.pair).toBe(PAIR); // created with the launch…
+    expect(l.binStep).toBe(20); // …at the config's first bin step
     expect(l.virtualMas).toBe(virtualMasFor(TARGET));
     expect(l.tradeFeeBps).toBe(TRADE_FEE_BPS);
     expect(l.state).toBe(STATE_TRADING);
@@ -293,13 +363,47 @@ describe('Creating a launch', () => {
     expect(next[0].symbol).toBe('AAA');
   });
 
+  test('ids continue after the previous contract, whose symbols stay taken', () => {
+    deploy(testConfig(), 3, PREVIOUS);
+    expect(bytesToU64(count([]))).toBe(2);
+    expect(
+      new Args(getLaunches(new Args().add(u64(0)).add(u32(10)).serialize()))
+        .nextSerializableObjectArray<Launch>()
+        .unwrap().length,
+    ).toBe(0);
+    expect(aliceLaunches('AAA').id).toBe(3);
+    expect(aliceLaunches('BBB').id).toBe(4);
+    expect(new Args(firstId([])).nextU64().unwrap()).toBe(3);
+    expect(previous([])).toStrictEqual(stringToBytes(PREVIOUS));
+    const page = new Args(getLaunches(new Args().add(u64(0)).add(u32(10)).serialize()))
+      .nextSerializableObjectArray<Launch>()
+      .unwrap();
+    expect(page.length).toBe(2);
+    expect(page[0].id).toBe(4);
+    expect(page[1].id).toBe(3);
+  });
+
+  throws('a symbol taken in the previous Fair Launch', () => {
+    deploy(testConfig(), 3, PREVIOUS);
+    const key = stringToBytes('s:').concat(stringToBytes('CCM')).concat(stringToBytes(':'));
+    Storage.setOf(new Address(PREVIOUS), key, u64ToBytes(2));
+    aliceLaunches('CCM');
+  });
+
   throws('without the creation fee', () => {
     deploy();
-    pay(ALICE, CREATION_FEE - 1);
-    mockScCall(discountAnswer());
-    mockScCall([]);
-    mockScCall([]);
+    pay(ALICE, LAUNCH_COST - 1);
+    launchCalls();
     createLaunch(launchArgs('CRAB'));
+  });
+
+  test('with exactly the fee, the deposit and the pool', () => {
+    deploy();
+    pay(ALICE, LAUNCH_COST);
+    launchCalls();
+    createLaunch(launchArgs('CRAB'));
+    done();
+    expect(launch(1).symbol).toBe('CRAB');
   });
 
   throws('a symbol already launched here', () => {
@@ -329,20 +433,20 @@ describe('Creating a launch', () => {
     aliceLaunches();
   });
 
-  throws('when the Launchpad has no token template', () => {
-    resetStorage();
-    setDeployContext(ADMIN);
-    constructor(new Args().add(testConfig()).serialize());
-    mockAdminContext(false);
-    aliceLaunches();
+  throws('when Dusa does not create the pool', () => {
+    deploy();
+    pay(ALICE, LAUNCH_COST + MAS);
+    mockScCall(discountAnswer());
+    mockScCall([]); // the token's constructor
+    mockScCall([]); // createLBPair
+    mockScCall(pairList([50], [OTHER_PAIR])); // getAllLBPairs: none at bin step 20
+    createLaunch(launchArgs('CRAB'));
   });
 
   throws('a dev buy below its minimum', () => {
     deploy();
-    pay(ALICE, 100 * MAS);
-    mockScCall(discountAnswer());
-    mockScCall([]);
-    mockScCall([]);
+    pay(ALICE, LAUNCH_COST + 100 * MAS);
+    launchCalls();
     mockScCall([]);
     createLaunch(launchArgs('CRAB', 10 * MAS, CURVE_TOKENS));
   });
@@ -636,25 +740,18 @@ describe('Selling out', () => {
     deploy();
     aliceLaunches();
     sellOut(1);
-    sellAs(BOB, 1, 1_000);
+    sellAs(BOB, 1, 1_000_000 * MAS);
   });
 });
 
 describe('Graduation to Dusa', () => {
-  test('creates the pool, adds the liquidity and keeps the graduation fee', () => {
+  test('opens the token’s transfers, fills the launch’s pool and keeps the graduation fee', () => {
     deploy();
     aliceLaunches();
     sellOut(1);
     const feesBefore = accrued();
     const raised = launch(1).masIn;
-    pay(BOB, 0);
-    mockScCall(pairList([], [])); // getAllLBPairs: no pool yet (bin step 20)
-    mockScCall([]); // increaseAllowance
-    mockScCall([]); // createLBPair
-    mockScCall(pairList([20], [PAIR])); // getAllLBPairs: the new pool
-    mockScCall([]); // addLiquidityMAS
-    graduate(new Args().add(u64(1)).serialize());
-    done();
+    graduateAs(BOB);
     const l = launch(1);
     expect(l.state).toBe(STATE_GRADUATED);
     expect(l.pair).toBe(PAIR);
@@ -669,70 +766,136 @@ describe('Graduation to Dusa', () => {
     sellOut(1);
     const feesBefore = accrued();
     const raised = launch(1).masIn;
-    pay(FAIR, 0); // the deferred call: the contract is its own caller
-    mockScCall(pairList([], [])); // getAllLBPairs: no pool yet (bin step 20)
-    mockScCall([]); // increaseAllowance
-    mockScCall([]); // createLBPair
-    mockScCall(pairList([20], [PAIR])); // getAllLBPairs: the new pool
-    mockScCall([]); // addLiquidityMAS
-    graduate(new Args().add(u64(1)).serialize());
-    done();
+    graduateAs(FAIR); // the deferred call: the contract is its own caller
     expect(launch(1).state).toBe(STATE_GRADUATED);
     // The vm-mock's Dusa refunds nothing, so the reserve is used up: no leftover for the fees.
     // The leftover going to the fees is checked on buildnet (e2e-fair-launch).
     expect(accrued()).toBe(feesBefore + feeOf(raised, GRADUATION_FEE_BPS));
   });
 
-  test('skips a bin step whose pool is at another price', () => {
-    deploy();
-    aliceLaunches();
-    sellOut(1);
-    pay(BOB, 0);
-    mockScCall(pairList([20], [OTHER_PAIR])); // a pool at bin step 20 exists…
-    mockScCall(new Args().add(u32(1)).serialize()); // …at bin 1, far below the launch's price
-    mockScCall(pairList([20], [OTHER_PAIR])); // bin step 50: free
-    mockScCall([]); // increaseAllowance
+  test('a launch created at another bin step graduates at that one', () => {
+    deploy(testConfig(false, AUTO_GAS, [50, 20]));
+    pay(ALICE, LAUNCH_COST + MAS);
+    mockScCall(discountAnswer());
+    mockScCall([]); // the token's constructor
     mockScCall([]); // createLBPair
-    mockScCall(pairList([20, 50], [OTHER_PAIR, PAIR]));
-    mockScCall([]); // addLiquidityMAS
-    graduate(new Args().add(u64(1)).serialize());
+    mockScCall(pairList([50], [PAIR]));
+    createLaunch(launchArgs('CRAB'));
     done();
     expect(launch(1).binStep).toBe(50);
-    expect(launch(1).pair).toBe(PAIR);
+    sellOut(1);
+    graduateAs(BOB, 1, plannedBin(50));
+    expect(launch(1).state).toBe(STATE_GRADUATED);
   });
 
-  throws('when every pool is at another price', () => {
+  throws('when the pool is no longer at the launch price', () => {
     deploy();
     aliceLaunches();
     sellOut(1);
-    pay(BOB, 0);
-    mockScCall(pairList([20, 50], [OTHER_PAIR, PAIR]));
-    mockScCall(new Args().add(u32(1)).serialize());
-    mockScCall(pairList([20, 50], [OTHER_PAIR, PAIR]));
-    mockScCall(new Args().add(u32(1)).serialize());
-    graduate(new Args().add(u64(1)).serialize());
+    graduateAs(BOB, 1, plannedBin() + 1);
+  });
+
+  throws('when the pool sits below the launch price', () => {
+    deploy();
+    aliceLaunches();
+    sellOut(1);
+    graduateAs(BOB, 1, plannedBin() - 1);
   });
 
   throws('before the curve sells out', () => {
     deploy();
     aliceLaunches();
     buyAs(BOB, 1, 10 * MAS);
-    pay(BOB, 0);
-    graduate(new Args().add(u64(1)).serialize());
+    graduateAs(BOB);
   });
 
   throws('twice', () => {
     deploy();
     aliceLaunches();
     sellOut(1);
-    pay(BOB, 0);
-    mockScCall(pairList([], []));
-    mockScCall([]);
-    mockScCall([]);
-    mockScCall(pairList([20], [PAIR]));
-    mockScCall([]);
-    graduate(new Args().add(u64(1)).serialize());
-    graduate(new Args().add(u64(1)).serialize());
+    graduateAs(BOB);
+    graduateAs(BOB);
+  });
+});
+
+describe('A sold-out launch that does not move to Dusa', () => {
+  test('takes sells again 7 days after its sell-out: the first one reopens the curve', () => {
+    deploy();
+    mockTimestamp(T0);
+    aliceLaunches();
+    sellOut(1);
+    const raised = launch(1).masIn;
+    mockTimestamp(T0 + EXIT_DELAY_MS);
+    const tokens = 1_000_000 * MAS;
+    sellAs(BOB, 1, tokens);
+    const l = launch(1);
+    expect(l.state).toBe(STATE_TRADING);
+    expect(l.sold).toBe(CURVE_TOKENS - tokens);
+    expect(l.autoFee).toBe(0);
+    // The deferred call booked at the sell-out was paid from the curve: it leaves its books too.
+    const curve = raised - MOCK_QUOTE;
+    expect(l.masIn).toBe(curve - quoteSell(l.virtualMas, curve, CURVE_TOKENS, tokens));
+  });
+
+  test('quotes the reopening sell as it pays', () => {
+    deploy();
+    mockTimestamp(T0);
+    aliceLaunches();
+    sellOut(1);
+    const tokens = 1_000_000 * MAS;
+    mockTimestamp(T0 + EXIT_DELAY_MS - 1);
+    expect(sellQuote(1, tokens)).toStrictEqual([0, 0]);
+    mockTimestamp(T0 + EXIT_DELAY_MS);
+    const quote = sellQuote(1, tokens);
+    const gross = quote[0] + quote[1];
+    const curve = launch(1).masIn - MOCK_QUOTE;
+    expect(gross).toBe(quoteSell(launch(1).virtualMas, curve, CURVE_TOKENS, tokens));
+    expect(quote[1]).toBe(feeOf(gross, TRADE_FEE_BPS));
+    sellAs(BOB, 1, tokens, quote[0]); // its minimum is exactly the quote
+    expect(launch(1).masIn).toBe(curve - gross);
+  });
+
+  throws('a sell a moment before the 7 days', () => {
+    deploy();
+    mockTimestamp(T0);
+    aliceLaunches();
+    sellOut(1);
+    mockTimestamp(T0 + EXIT_DELAY_MS - 1);
+    sellAs(BOB, 1, 1_000_000 * MAS);
+  });
+
+  test('reopened, it can sell out again and book a new graduation', () => {
+    deploy();
+    mockTimestamp(T0);
+    aliceLaunches();
+    sellOut(1);
+    mockTimestamp(T0 + EXIT_DELAY_MS);
+    sellAs(BOB, 1, 1_000_000 * MAS);
+    sellOut(1);
+    const l = launch(1);
+    expect(l.state).toBe(STATE_COMPLETE);
+    expect(l.sold).toBe(CURVE_TOKENS);
+    expect(l.autoFee).toBe(MOCK_QUOTE);
+  });
+
+  test('graduating stays open after the 7 days, until a sell reopens the curve', () => {
+    deploy();
+    mockTimestamp(T0);
+    aliceLaunches();
+    sellOut(1);
+    mockTimestamp(T0 + 2 * EXIT_DELAY_MS);
+    graduateAs(BOB);
+    expect(launch(1).state).toBe(STATE_GRADUATED);
+  });
+
+  throws('graduating a reopened curve', () => {
+    deploy();
+    mockTimestamp(T0);
+    aliceLaunches();
+    sellOut(1);
+    mockTimestamp(T0 + EXIT_DELAY_MS);
+    sellAs(BOB, 1, 1_000_000 * MAS);
+    graduateAs(BOB);
   });
 });
 
@@ -761,6 +924,38 @@ describe('Admin', () => {
     deploy();
     callAs(BOB);
     setConfig(new Args().add(testConfig(true)).serialize());
+  });
+
+  throws('a config naming another Dusa router', () => {
+    deploy();
+    const cfg = testConfig();
+    cfg.dusaRouter = OTHER_PAIR;
+    callAs(ADMIN);
+    setConfig(new Args().add(cfg).serialize());
+  });
+
+  throws('a config naming another Dusa factory', () => {
+    deploy();
+    const cfg = testConfig();
+    cfg.dusaFactory = OTHER_PAIR;
+    callAs(ADMIN);
+    setConfig(new Args().add(cfg).serialize());
+  });
+
+  throws('a config naming another WMAS', () => {
+    deploy();
+    const cfg = testConfig();
+    cfg.wmas = OTHER_PAIR;
+    callAs(ADMIN);
+    setConfig(new Args().add(cfg).serialize());
+  });
+
+  throws('a config naming another Launchpad', () => {
+    deploy();
+    const cfg = testConfig();
+    cfg.launchpad = OTHER_PAIR;
+    callAs(ADMIN);
+    setConfig(new Args().add(cfg).serialize());
   });
 
   test('a new config does not reach launches already created', () => {

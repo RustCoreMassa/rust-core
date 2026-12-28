@@ -1,4 +1,4 @@
-// RC-Token v1 — the MRC20 template the Launchpad deploys (docs/ANALYSIS.md, "Șabloanele").
+// RC-Token v2 — the MRC20 template the Launchpad deploys (docs/ANALYSIS.md, "Șabloanele").
 //
 // Built on @massalabs/sc-standards 1.3.0: the standard's storage keys, transfers, allowances,
 // mint and burn are reused as they are. Added on top:
@@ -6,7 +6,10 @@
 //   receives the initial supply;
 // - mint only if launched as mintable, never above the max supply;
 // - burn only if launched as burnable;
-// - optional "mutable code" (upgrade by the owner), safe ownership transfer and renouncing.
+// - optional "mutable code" (upgrade by the owner), safe ownership transfer and renouncing;
+// - v2 (audit of 2026-11-05, #6): every address a call names — recipient, owner, spender — must
+//   be a valid address. The standard joins the owner and the spender into one allowance key with
+//   nothing between them, so an empty address made two different allowances share a key.
 //
 // Storage writes are paid from this contract's balance, as for any MRC20: callers send MAS with
 // calls that create entries (a new holder's balance, a new allowance).
@@ -32,12 +35,18 @@ import {
   burn as _standardBurn,
   burnFrom as _standardBurnFrom,
 } from '@massalabs/sc-standards/assembly/contracts/MRC20/burnable/burn';
+import {
+  decreaseAllowance as _standardDecreaseAllowance,
+  increaseAllowance as _standardIncreaseAllowance,
+  transfer as _standardTransfer,
+  transferFrom as _standardTransferFrom,
+} from '@massalabs/sc-standards/assembly/contracts/MRC20/MRC20';
 import { _initOwner, _onlyOwner, _renounceOwnership, assertValidAddress } from '../lib/ownable';
 import { _initMutable, _isMutable, _upgrade } from '../lib/mutable';
 import { MAX_NAME_LENGTH, MAX_SYMBOL_LENGTH, assertLength } from '../lib/validation';
 
 export const TEMPLATE_NAME = 'RC-Token';
-export const TEMPLATE_VERSION = '1.0.0';
+export const TEMPLATE_VERSION = '2.0.0';
 export const MAX_DECIMALS: u8 = 18;
 
 export const MINTABLE_KEY = stringToBytes('MINTABLE');
@@ -114,7 +123,45 @@ export function burn(binaryArgs: StaticArray<u8>): void {
 /** Args: owner (string), amount (u256). Burns with an allowance; burnable tokens only. */
 export function burnFrom(binaryArgs: StaticArray<u8>): void {
   assert(_isBurnable(), 'This token is not burnable');
+  _validAddresses(binaryArgs, ['owner']);
   _standardBurnFrom(binaryArgs);
+}
+
+// ==================================================== //
+// ====          TRANSFERS AND ALLOWANCES          ==== //
+// ==================================================== //
+
+/** Args: recipient (string), amount (u256). The standard's transfer, to a valid address only. */
+export function transfer(binaryArgs: StaticArray<u8>): void {
+  _validAddresses(binaryArgs, ['recipient']);
+  _standardTransfer(binaryArgs);
+}
+
+/** Args: owner (string), recipient (string), amount (u256). Valid addresses only. */
+export function transferFrom(binaryArgs: StaticArray<u8>): void {
+  _validAddresses(binaryArgs, ['owner', 'recipient']);
+  _standardTransferFrom(binaryArgs);
+}
+
+/** Args: spender (string), amount (u256). Valid spender only. */
+export function increaseAllowance(binaryArgs: StaticArray<u8>): void {
+  _validAddresses(binaryArgs, ['spender']);
+  _standardIncreaseAllowance(binaryArgs);
+}
+
+/** Args: spender (string), amount (u256). Valid spender only. */
+export function decreaseAllowance(binaryArgs: StaticArray<u8>): void {
+  _validAddresses(binaryArgs, ['spender']);
+  _standardDecreaseAllowance(binaryArgs);
+}
+
+/** The first arguments, one per name, must be valid addresses. */
+function _validAddresses(binaryArgs: StaticArray<u8>, names: string[]): void {
+  const args = new Args(binaryArgs);
+  for (let i = 0; i < names.length; i++) {
+    const address = args.nextString().expect(names[i] + ' argument is missing or invalid');
+    assertValidAddress(address, names[i]);
+  }
 }
 
 // ==================================================== //
@@ -160,10 +207,6 @@ export {
   decimals,
   totalSupply,
   balanceOf,
-  transfer,
   allowance,
-  increaseAllowance,
-  decreaseAllowance,
-  transferFrom,
 } from '@massalabs/sc-standards/assembly/contracts/MRC20/MRC20';
 export { setOwner, ownerAddress, isOwner } from '../lib/ownable';

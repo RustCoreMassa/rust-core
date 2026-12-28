@@ -1,7 +1,9 @@
-// End-to-end check of the Fair Launch on buildnet, with the app's code: a launch with a dev buy, a
-// buy, a sell, the buy that sells the curve out, the graduation (by its own deferred call, or by
-// hand when the call isn't booked or doesn't run), the Dusa pool it made, the fees and their
-// withdrawal. Measures the gas `graduate` uses (the deferred call gets
+// End-to-end check of the Fair Launch (v1.1.0) on buildnet, with the app's code: a launch with a
+// dev buy and the Dusa pool it makes at once (empty, at the planned price), RC-Meme refusing
+// contracts until the graduation, a buy, a sell, the buy that sells the curve out, the graduation
+// (by its own deferred call, or by hand when the call isn't booked or doesn't run), which opens
+// the token's transfers and fills the pool, the fees and their withdrawal. The reopening of sells
+// 7 days after a sell-out that didn't graduate is left to the unit tests. Measures the gas `graduate` uses (the deferred call gets
 // FairConfig.autoGraduateGas) and checks after every step that the contract's balance is its
 // fees + the MAS in its curves + a constant (nothing lost, nothing left in no account).
 //   npx tsx src/e2e-fair-launch.ts      (FAIR_DEPLOYMENT=fair-launch-buildnet by default)
@@ -21,7 +23,10 @@ import {
   StorageCost,
 } from '@massalabs/massa-web3';
 import { contractReason, eventFields } from '../../src/app/core/launchpad/events';
-import { EMPTY_INFO, writeInfo } from '../../src/app/core/launchpad/records';
+import { EMPTY_INFO, hex, writeInfo } from '../../src/app/core/launchpad/records';
+import { newestMemeTemplate } from '../../src/app/core/launchpad/templates';
+import { CREATE_PAIR_COINS, PAIR_COST } from '../../src/app/core/dusa/dusa';
+import { sha256 } from '../../src/app/core/utils/sha256';
 import { ALLOWANCE_COINS } from '../../src/app/core/launchpad/presale-cost';
 import { NETWORKS } from '../../src/app/core/network/networks';
 import { readPairList, readPairState } from '../../src/app/core/dusa/dusa';
@@ -65,8 +70,12 @@ const api = new PublicAPI(PublicApiUrl.Buildnet);
 const ME = account.address.toString();
 const MAS = 1_000_000_000n;
 const mas = (n: bigint) => `${n < 0n ? '-' : ''}${Mas.toString(n < 0n ? -n : n)} MAS`;
-/** GRADUATION_RESERVE in fair-launch.ts: createLBPair coins + 11 bins' storage + allowance. */
-const GRADUATION_RESERVE = 12n * MAS + ((140_100_000n + 11n * 45_600_000n) * 6n) / 5n + 10_000_000n;
+/** GRADUATION_RESERVE in fair-launch.ts: 11 bins' storage + allowance (the pool exists already). */
+const GRADUATION_RESERVE = ((140_100_000n + 11n * 45_600_000n) * 6n) / 5n + 10_000_000n;
+/** The bin a pool of `poolMas` against the 200 M tokens is at (the contract's binForPrice). */
+const binFor = (poolMas: bigint, binStep: number) =>
+  Math.floor(Math.log(Number(poolMas) / Number(POOL_TOKENS)) / Math.log(1 + binStep / 10_000)) +
+  2 ** 23;
 
 let failures = 0;
 function check(label: string, ok: boolean, detail = ''): void {
@@ -118,8 +127,9 @@ const tokenBalance = async (token: string, holder: string) =>
 /** Contract balance − fees − MAS in the curves: must never change. */
 async function rest(): Promise<bigint> {
   const count = new Args(await read(FAIR, 'count')).nextU64();
+  const first = new Args(await read(FAIR, 'firstId')).nextU64();
   let escrow = 0n;
-  for (let id = 1n; id <= count; id++) {
+  for (let id = first; id <= count; id++) {
     const l = await getLaunch(id);
     if (l.state === STATE_TRADING) escrow += l.masIn;
     else if (l.state === STATE_COMPLETE) escrow += l.masIn - l.autoFee; // its deferred call is paid
@@ -136,17 +146,10 @@ console.log(
     `auto-graduation gas ${config.autoGraduateGas}`,
 );
 check('this account is the admin', admin === ME, admin);
-const [versionBytes] = await provider.readStorage(
-  config.launchpad,
-  [new Uint8Array([...new TextEncoder().encode('tplv:'), 0])],
-  false,
-);
-const tplVersion = new DataView(new Uint8Array(versionBytes!).buffer).getUint32(0, true);
-const [code] = await provider.readStorage(
-  config.launchpad,
-  [new Uint8Array([...new TextEncoder().encode('tpl:'), 0, 0, 0, 0, tplVersion])],
-  false,
-);
+// The token every launch gets: the contract's own copy of RC-Meme.
+const [code] = await provider.readStorage(FAIR, [new TextEncoder().encode('code')], false);
+const codeHash = hex(await sha256(code!));
+check('the token code is the newest RC-Meme', codeHash === newestMemeTemplate().hash, codeHash);
 const rest0 = await rest();
 const spentAtStart = await myBalance();
 // The Launchpad's holder discount on the launch fee (the contract asks it the same).
@@ -169,12 +172,15 @@ const symbol =
     .replace(/[^A-Z0-9]/g, 'X');
 const dev = 1n * MAS;
 const devTokens = quoteBuy({ virtualMas: config.targetMas / 3n, masIn: 0n, sold: 0n }, dev).tokens;
+// What the app shows: the pool's storage counts as PAIR_COST, and CREATE_PAIR_COINS go with it.
 const cost =
   launchFee +
   config.deployDeposit +
   StorageCost.smartContractDeploy(code!.length) +
+  PAIR_COST +
   dev +
   feeOf(dev, config.tradeFeeBps);
+const coins = cost - PAIR_COST + CREATE_PAIR_COINS + CREATE_MARGIN;
 const launchArgs = () =>
   writeInfo(new Args().addString('Fair Test').addString(symbol), {
     ...EMPTY_INFO,
@@ -184,15 +190,15 @@ const launchArgs = () =>
     .addU64(withSlippage(devTokens, DEFAULT_SLIPPAGE_BPS));
 const fees0 = await fees();
 let before = await myBalance();
-const created = await send(FAIR, 'createLaunch', launchArgs(), cost + CREATE_MARGIN);
+const created = await send(FAIR, 'createLaunch', launchArgs(), coins);
 const ops = [lastOp];
 const createSpent = before - (await myBalance());
 const [idText, token] = eventFields(created, 'LAUNCH_CREATED') ?? [];
 const id = BigInt(idText);
 console.log(`Launch #${id}: ${symbol} at ${token}`);
 check(
-  'createLaunch costs what the app shows, plus the record',
-  createSpent >= cost && createSpent < cost + CREATE_MARGIN,
+  'createLaunch costs about what the app shows (the pool ±0.5 MAS), plus the record',
+  createSpent >= cost - MAS / 2n && createSpent < cost + CREATE_MARGIN,
   `${mas(createSpent)} spent, app's cost ${mas(cost)}`,
 );
 let l = await getLaunch(id);
@@ -203,10 +209,45 @@ check(
 );
 check('the dev buy is in the curve', l.masIn === dev, mas(l.masIn));
 check(
-  'the launch keeps the template it was deployed from',
-  l.templateVersion === tplVersion,
-  `RC-Token v${l.templateVersion}`,
+  'the launch keeps RC-Meme v1 and its code hash',
+  l.templateVersion === 1 && hex(l.templateHash) === codeHash,
+  `v${l.templateVersion}`,
 );
+
+// ---- its Dusa pool, made with the launch ---------------------------------------------------------
+const pairAtLaunch = l.pair;
+const plannedMas = l.targetMas - feeOf(l.targetMas, l.graduationFeeBps) - GRADUATION_RESERVE;
+const plannedId = binFor(plannedMas, l.binStep);
+const pairsAtLaunch = readPairList(
+  await read(DUSA.factory, 'getAllLBPairs', new Args().addString(token).addString(DUSA.wmas)),
+);
+check(
+  'the pool exists from the launch, at the first bin step',
+  !!l.pair &&
+    l.binStep === config.binSteps[0] &&
+    pairsAtLaunch.some((p) => p.pair === l.pair && p.binStep === l.binStep),
+  `${l.pair}, bin step ${l.binStep}`,
+);
+const empty = readPairState(await read(l.pair, 'getPairInformation'));
+check(
+  'it is empty, at the price planned for the graduation',
+  empty.reserveX === 0n && empty.reserveY === 0n && Math.abs(empty.activeId - plannedId) <= 1,
+  `bin ${empty.activeId}, planned ${plannedId}`,
+);
+// RC-Meme: wallets only until the graduation, so nobody can put the token in that pool.
+const stranger = (await Account.generate()).address.toString();
+const transferTo = (to: string) => new Args().addString(to).addU256(1n);
+const toContract = await refusal(token, 'transfer', transferTo(l.pair), MAS / 100n);
+check(
+  'the token refuses a transfer to a contract (the pool)',
+  /wallets only/.test(toContract),
+  toContract,
+);
+check(
+  'a transfer to a wallet goes through (simulated)',
+  (await refusal(token, 'transfer', transferTo(stranger), MAS / 100n)) === '',
+);
+check('transfersOpen is false', (await read(token, 'transfersOpen'))[0] === 0);
 const decimals = (await read(token, 'decimals'))[0];
 const supply = new Args(await read(token, 'totalSupply')).nextU256();
 const owner = new TextDecoder().decode(await read(token, 'ownerAddress'));
@@ -229,7 +270,7 @@ check(
   (await fees()) === fees0 + launchFee + feeOf(dev, config.tradeFeeBps),
 );
 check('balance = fees + curves (+ constant)', (await rest()) === rest0);
-const taken = await refusal(FAIR, 'createLaunch', launchArgs(), cost + CREATE_MARGIN);
+const taken = await refusal(FAIR, 'createLaunch', launchArgs(), coins);
 check('the same symbol again is refused', /already taken/.test(taken), taken);
 
 // ---- a buy of 5 MAS -------------------------------------------------------------------------
@@ -430,9 +471,14 @@ if (!byItself) {
   l = await getLaunch(id);
 }
 check(
-  'graduated',
-  l.state === STATE_GRADUATED && l.masIn === 0n,
+  'graduated, into the pool made at launch',
+  l.state === STATE_GRADUATED && l.masIn === 0n && l.pair === pairAtLaunch,
   `${l.pair}, bin step ${l.binStep}`,
+);
+check('the graduation opened the token’s transfers', (await read(token, 'transfersOpen'))[0] === 1);
+check(
+  'a transfer to a contract goes through now (simulated)',
+  (await refusal(token, 'transfer', transferTo(l.pair), MAS / 100n)) === '',
 );
 const feeGain = (await fees()) - feesBeforeGraduation;
 if (byItself)
@@ -503,12 +549,10 @@ check(
 const [x] = await provider.readStorage(l.pair, [new TextEncoder().encode('TOKEN_X')], false);
 check('the token is X, WMAS is Y', new TextDecoder().decode(x!) === token);
 const state = readPairState(await read(l.pair, 'getPairInformation'));
-const price = Number(poolMas) / Number(POOL_TOKENS);
-const expectedId = Math.floor(Math.log(price) / Math.log(1 + l.binStep / 10_000)) + 2 ** 23;
 check(
-  'the pool is at the curve’s final price',
-  Math.abs(state.activeId - expectedId) <= 1,
-  `bin ${state.activeId}, expected ${expectedId} (${price.toExponential(4)} MAS per token)`,
+  'the pool is at the planned price',
+  state.activeId === empty.activeId,
+  `bin ${state.activeId}, planned ${plannedId} (${(Number(plannedMas) / Number(POOL_TOKENS)).toExponential(4)} MAS per token)`,
 );
 check(
   'the pool holds the 200 M tokens and the MAS',

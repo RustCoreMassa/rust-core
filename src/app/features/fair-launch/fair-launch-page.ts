@@ -10,7 +10,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Args } from '@massalabs/massa-web3';
 import { formatPrice, poolUrl } from '../../core/dusa/dusa';
@@ -32,7 +32,14 @@ import {
   withSlippage,
 } from '../../core/fairlaunch/curve';
 import { tradePrice } from '../../core/fairlaunch/chart';
+import {
+  exitOpensAt,
+  poolAtLaunch,
+  sellCurve,
+  tokenSourceLabel,
+} from '../../core/fairlaunch/contracts';
 import { FairLaunchReader } from '../../core/fairlaunch/fair-launch-reader';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { Launch, Trade } from '../../core/fairlaunch/records';
 import { parseSupply } from '../../core/launchpad/launch-rules';
 import { ALLOWANCE_COINS } from '../../core/launchpad/presale-cost';
@@ -52,6 +59,7 @@ import { Holder } from '../../core/launchpad/holders';
 import { PriceChart } from './price-chart';
 import { TradeList } from './trade-list';
 import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
+import { ApiNote } from '../../shared/ui/api-note/api-note';
 
 type Side = 'buy' | 'sell';
 type Busy = 'buy' | 'approve' | 'sell' | 'graduate' | null;
@@ -65,8 +73,10 @@ const HOLDERS_EVERY_MS = 15_000;
 @Component({
   selector: 'app-fair-launch-page',
   imports: [
+    ApiNote,
     ExplorerLink,
     DatePipe,
+    NgTemplateOutlet,
     RouterLink,
     MasPipe,
     ProjectLogo,
@@ -82,6 +92,7 @@ const HOLDERS_EVERY_MS = 15_000;
 })
 export class FairLaunchPage {
   private readonly fair = inject(FairLaunchReader);
+  private readonly api = inject(IndexerApi);
   private readonly tokens = inject(TokenReader);
   private readonly transactions = inject(Transactions);
   protected readonly network = inject(NetworkStore);
@@ -91,8 +102,18 @@ export class FairLaunchPage {
   /** Route parameter. */
   readonly id = input.required<string>();
 
+  /** The contract holding this launch (ids go on from one contract to the next). */
+  protected readonly contract = computed(() => {
+    try {
+      return this.fair.contractOf(BigInt(this.id()));
+    } catch {
+      return null;
+    }
+  });
   /** undefined = loading, null = not found. */
   protected readonly launch = signal<Launch | null | undefined>(undefined);
+  /** When the page shows the RustCore API's copy (the chain didn't answer): its sync time. */
+  protected readonly fromApi = signal<{ syncedAt: Date | null } | null>(null);
   /** The wallet's balance of the token, smallest units; null when unknown. */
   protected readonly balance = signal<bigint | null>(null);
   /** The launch's trade history, oldest first; grows as new trades come in. */
@@ -106,7 +127,7 @@ export class FairLaunchPage {
   private holdersOf = '';
   protected readonly holderLabels = computed(() => {
     const l = this.launch();
-    const fair = this.fair.address();
+    const fair = this.contract()?.address;
     if (!l || !fair) return {};
     const labels: Record<string, string> = {
       [l.creator]: 'Creator',
@@ -154,10 +175,34 @@ export class FairLaunchPage {
     return p === null ? '—' : formatPrice(p * Number(TOTAL_SUPPLY / 10n ** 9n));
   });
   protected readonly hash = computed(() => hex(this.launch()?.templateHash ?? new Uint8Array()));
+  /** "RC-Meme v1", "RC-Token v2"… by the token's code hash; null for code without a known source. */
+  protected readonly tokenSource = computed(() => {
+    const l = this.launch();
+    return l ? tokenSourceLabel(this.contract(), l) : null;
+  });
+  /** Until its move to Dusa, a v1.1.0+ launch's token goes to wallets only (RC-Meme). */
+  protected readonly locked = computed(
+    () => poolAtLaunch(this.contract()) && !!this.phase() && this.phase() !== 'graduated',
+  );
+  /** When sells reopen on a sold-out curve that hasn't moved to Dusa (v1.1.0+); else null. */
+  protected readonly exitAt = computed(() => {
+    const l = this.launch();
+    return l ? exitOpensAt(this.contract(), l, this.trades()) : null;
+  });
+  /** Re-checked at each read of the launch (every few seconds while it waits for Dusa). */
+  protected readonly exitOpen = computed(() => {
+    const at = this.exitAt();
+    return at !== null && Date.now() >= at;
+  });
+  /** The trade the form makes: a sold-out curve with sells reopened takes only sells. */
+  protected readonly tradeSide = computed<Side>(() =>
+    this.phase() === 'complete' ? 'sell' : this.side(),
+  );
+  /** Dusa's page of the pool, once the liquidity is in it (v1.1.0+ make it empty at launch). */
   protected readonly poolLink = computed(() => {
     const l = this.launch();
     const dusa = this.network.config().dusa;
-    if (!l || !l.pair || !dusa?.appUrl) return null;
+    if (!l || !l.pair || this.phase() !== 'graduated' || !dusa?.appUrl) return null;
     return poolUrl(dusa.appUrl, l.token, dusa.wmas, l.binStep);
   });
 
@@ -169,7 +214,7 @@ export class FairLaunchPage {
   protected readonly amountError = computed(() => {
     const units = this.amountUnits();
     if (units === null) return 'Enter a number, like 25.';
-    if (this.side() === 'sell' && units > (this.balance() ?? 0n)) return 'More than you hold.';
+    if (this.tradeSide() === 'sell' && units > (this.balance() ?? 0n)) return 'More than you hold.';
     return null;
   });
   /** What the trade gives, before slippage: tokens for a buy, nanoMAS after fee for a sell. */
@@ -177,11 +222,11 @@ export class FairLaunchPage {
     const l = this.launch();
     const units = this.amountUnits();
     if (!l || !units) return null;
-    if (this.side() === 'buy') {
+    if (this.tradeSide() === 'buy') {
       const q = quoteBuy(l, units, buyLimit(l, Date.now()));
       return { out: q.tokens, spent: q.mas, fee: feeOf(q.mas, l.tradeFeeBps) };
     }
-    const gross = quoteSell(l, units);
+    const gross = quoteSell(sellCurve(l), units);
     const fee = feeOf(gross, l.tradeFeeBps);
     return { out: gross - fee, spent: units, fee };
   });
@@ -189,7 +234,7 @@ export class FairLaunchPage {
     const p = this.preview();
     if (!p) return null;
     const symbol = this.launch()?.symbol ?? '';
-    return this.side() === 'buy'
+    return this.tradeSide() === 'buy'
       ? `About ${this.whole(p.out)} ${symbol} (fee ${formatUnits(p.fee, 9)} MAS)`
       : `About ${formatUnits(p.out, 9)} MAS after the ${formatUnits(p.fee, 9)} MAS fee`;
   });
@@ -200,9 +245,9 @@ export class FairLaunchPage {
     effect(() => {
       const id = this.id();
       this.network.network();
-      const address = this.fair.address();
+      const deployed = this.fair.contracts().length > 0;
       const holder = this.wallet.address();
-      untracked(() => (address ? void this.load(id, holder) : this.launch.set(null)));
+      untracked(() => (deployed ? void this.load(id, holder) : this.launch.set(null)));
     });
     // Live: while the curve trades (or waits for its move to Dusa), read it again every few
     // seconds; new trades go onto the chart and the list.
@@ -240,7 +285,7 @@ export class FairLaunchPage {
 
   protected async trade(): Promise<void> {
     const l = this.launch();
-    const target = this.fair.address();
+    const target = this.contract()?.address;
     const units = this.amountUnits();
     const preview = this.preview();
     const owner = this.wallet.address();
@@ -248,7 +293,7 @@ export class FairLaunchPage {
     this.error.set(null);
     this.notice.set(null);
     try {
-      if (this.side() === 'buy') {
+      if (this.tradeSide() === 'buy') {
         this.busy.set('buy');
         await this.transactions.send({
           target,
@@ -295,7 +340,7 @@ export class FairLaunchPage {
 
   protected async graduate(): Promise<void> {
     const l = this.launch();
-    const target = this.fair.address();
+    const target = this.contract()?.address;
     if (!l || !target) return;
     this.busy.set('graduate');
     this.error.set(null);
@@ -317,12 +362,20 @@ export class FairLaunchPage {
   private async loadHolders(token: string, key: string): Promise<void> {
     this.holdersAt = Date.now();
     try {
-      const holders = await this.tokens.holders(token);
+      const holders = await this.api.or(
+        'holders',
+        () => this.tokens.holders(token),
+        () => this.api.tokenHolders(token),
+      );
       if (key === this.holdersOf) this.holders.set(holders);
     } catch {
       // Kept as they were; read again with the next trades.
       this.holdersAt = 0;
     }
+  }
+
+  protected retry(): void {
+    void this.load(this.id(), this.wallet.address());
   }
 
   private async load(id: string, holder: string | null): Promise<void> {
@@ -335,16 +388,32 @@ export class FairLaunchPage {
       return;
     }
     try {
-      const l = await this.fair.launch(launchId);
-      if (run !== this.run) return;
-      const key = `${this.fair.address()}:${l.id}`;
+      const key = `${this.fair.contractOf(launchId)?.address ?? ''}:${launchId}`;
       const known = key === this.tradesOf ? this.trades() : [];
-      const fresh =
-        BigInt(known.length) < l.trades
-          ? await this.fair.trades(l.id, BigInt(known.length), l.trades)
-          : [];
-      const balance = holder ? await this.tokens.balanceOf(l.token, holder) : null;
+      const read = await this.api.orWithSource(
+        'fair launch',
+        async () => {
+          const l = await this.fair.launch(launchId);
+          const fresh =
+            BigInt(known.length) < l.trades
+              ? await this.fair.trades(l.id, BigInt(known.length), l.trades)
+              : [];
+          const balance = holder ? await this.tokens.balanceOf(l.token, holder) : null;
+          return { l, fresh, balance };
+        },
+        async () => {
+          const l = await this.api.fairLaunch(launchId);
+          const fresh =
+            BigInt(known.length) < l.trades
+              ? await this.api.fairTrades(l.id, BigInt(known.length))
+              : [];
+          const balance = holder ? ((await this.api.ownerTokens(holder)).get(l.token) ?? 0n) : null;
+          return { l, fresh, balance };
+        },
+      );
       if (run !== this.run) return;
+      const { l, fresh, balance } = read.value;
+      this.fromApi.set(read.fromApi ? { syncedAt: read.syncedAt } : null);
       this.launch.set(l);
       if (key !== this.tradesOf || fresh.length) {
         this.tradesOf = key;

@@ -65,6 +65,28 @@ export function maxContribution(p: Presale, contributed: bigint): bigint {
   return left < walletLeft ? left : walletLeft > 0n ? walletLeft : 0n;
 }
 
+/** Below this, MAS that buy no token unit get no notice (the rounding of tokens with many decimals). */
+export const UNUSED_NOTICE = 10_000_000n; // 0.01 MAS
+
+/**
+ * Token units `amount` adds for a wallet that already put in `contributed`. The contract gives a
+ * wallet tokensFor(everything it put in), rounded down to whole units once, on the total.
+ */
+export function unitsBought(rate: bigint, contributed: bigint, amount: bigint): bigint {
+  return tokensFor(contributed + amount, rate) - tokensFor(contributed, rate);
+}
+
+/**
+ * The least amount that buys the same units as `amount` (0 when it buys none). The MAS beyond
+ * the wallet's last whole unit buy nothing: they stay in the raised amount, which goes to the
+ * presale's owner if it succeeds (audit 2026-11-05 #10; it shows with tokens of few decimals).
+ */
+export function wholeUnitsAmount(rate: bigint, contributed: bigint, amount: bigint): bigint {
+  const units = tokensFor(contributed + amount, rate);
+  const total = (units * 1_000_000_000n + rate - 1n) / rate; // the least total that buys them
+  return total > contributed ? total - contributed : 0n;
+}
+
 /** Only whitelisted addresses may contribute at `now` (before the public phase). */
 export function whitelistOnly(p: Presale, now = Date.now()): boolean {
   return p.whitelist && now < p.publicFrom;
@@ -182,4 +204,18 @@ export function vestingSummary(
   const every = days === 1 ? 'every day' : `every ${days} days`;
   const first = p.vestFirstBps ? `${bpsPercent(p.vestFirstBps)} at the end, then ` : '';
   return `${first}${bpsPercent(p.vestCycleBps)} ${every}`;
+}
+
+/**
+ * The presales `address` created or still has MAS in (`amounts`: presale id → MAS it has
+ * there), in `all`'s order, with what it has in each.
+ */
+export function walletPresales(
+  all: readonly Presale[],
+  amounts: ReadonlyMap<bigint, bigint>,
+  address: string,
+): { presale: Presale; contribution: bigint }[] {
+  return all
+    .filter((p) => p.creator === address || amounts.has(p.id))
+    .map((presale) => ({ presale, contribution: amounts.get(presale.id) ?? 0n }));
 }

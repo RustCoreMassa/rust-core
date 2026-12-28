@@ -9,6 +9,131 @@ Launchpad contract version it works with.
 
 ## [Unreleased]
 
+## [1.11.0] — 2026-12-12
+
+Works with the Launchpad contract **v1.8.0** (live on mainnet, unchanged) and the Fair Launch
+contracts **v1.0.0** (live on mainnet: its launches keep trading there) and **v1.1.0** (new, live
+on mainnet since 2026-12-28 at `AS1X7qbtBggyX6vedYuy31afGv4vt5SvHzK65g8DUkEzLrKkAa8R`: it takes the launches from #3). New token template **RC-Token v2** (audit 2026-11-05 #6): its admin
+uploads it on each Launchpad (Admin → Templates), and until then the app keeps token launches
+waiting there. The RustCore API 1.3.0 serves what the app falls back on, for both Fair Launch
+contracts. Fixes from the 2026-11-05 audit: findings #3, #6, #10, #12 and #13; from the
+2026-12-12 audit: FL-1 and FL-2 for new launches, UI-1, UI-2 and UI-3.
+
+### Added
+
+- My dashboard: a **My Balance** tab, in the style of a wallet — your MAS,
+  then every token of RustCore that you hold (the Launchpad's launches, the tokens imported
+  into its registry, marked "Imported", and the Fair launch memecoins), each with its value in
+  USD and its amount. An imported token without the standard balance entry is asked its
+  `balanceOf`.
+  Tokens with a value come first, largest first, then the others. Balances are read from the
+  chain in a few requests; prices from Dusa's V2 pools (MAS from its USDC.e pools, a token from
+  its MAS pools; a pool empty on one side never sets a price), and a memecoin still on its
+  bonding curve at the curve's price.
+  Beside the list, a ring shows how the value splits: one segment per token with a value, the
+  total in the middle; each value is written in its segment's colour, with its share of the
+  total under the amount. Hovering a segment or a row shows that token in the middle. Past
+  seven tokens with a value, the smallest fold into one grey "Other" segment.
+- Development builds only: /me?demo shows My Balance with made-up holdings, to see the ring
+  without a wallet. `npm run smoke` fails if they ever reach the published build.
+- **Fair Launch v1.1.0**, a new contract for the next launches (v1.0.0 can't be upgraded: its
+  launches keep trading there, and its launch fee is set out of reach so it takes no new one).
+  Launch ids go on from one contract to the next; the app reads every Fair Launch contract
+  listed for the network, newest first, each launch from the contract that holds it. What
+  changes, see Security and docs/FAIR_LAUNCH.md ("Versions").
+
+### Changed
+
+- Home: the hero's lattice of blocks gave way to a **globe** of ember dots — the land, orbits
+  and routes between cities, the RustCore R turning at its core — over the same ember and blue
+  light. Drag it, or turn it with the arrow keys; it spins slowly by itself, holds still for
+  reduced motion and rests while off screen. Plain WebGL in a chunk of its own (11 kB gzipped),
+  loaded after the page shows; without WebGL only the light stays.
+- Reads: the chain first everywhere, and the RustCore API only when a chain read fails — for
+  the lists of tokens and collections, a project's page, a collection's NFTs, listing prices
+  and sales figures, presales (the list, a presale's page with your share in it), a token's
+  contract and tokenomics, a collection's mint settings, the fees, the holder discount and the
+  pending-upgrade banner, the Fair launches with their trades and holders, and on My dashboard
+  your balances, launches, listings (with whether the marketplace may still move the NFT) and
+  presales. A page that came from the API says so, with its sync time and "Read from the chain";
+  on /admin it warns that hidden projects are missing from it. Slow reads stay API first, the
+  chain as their fallback: large collections, /marketplace, an NFT's older sales and My NFTs.
+  Checks before a transaction (import, presale creation) stay on the chain only.
+- My dashboard: the tabs are now My Balance, My NFTs, Tokens, Collections, Listings, Presales,
+  and the page opens on My Balance; its title is "My dashboard", like the menu entry.
+- Fair launch pages: a launch's token source is named from its code's hash (RC-Meme v1, or the
+  RC-Token version for v1.0.0 launches; "Unknown code, no RustCore source" otherwise — finding
+  UI-2 of the 2026-12-12 audit). On v1.1.0 launches the page says the token goes to wallets only
+  until the move to Dusa, links the Dusa pool only once it trades there, and on a sold-out launch
+  still not on Dusa says when its sells reopen, then shows the sell form. The launch form counts
+  the pool's storage (~9.4 MAS) in the cost, and says new launches are paused while the network's
+  newest Fair Launch contract is a v1.0.0. /admin shows one card per Fair Launch contract, with
+  the range of launch ids it holds.
+- My dashboard: My NFTs shows a card per NFT — its image on top, then its name, its collection
+  and the start of its description (24 at a time, "Show more" for the rest) — and Collections a
+  card per collection: its banner on top (its logo when it has none), then its name, the start of
+  its description, its badges and whether you still own it.
+- Roadmap: "Token payments on the marketplace" is dropped (the marketplace stays in MAS), and so is
+  "Presale liquidity on Dusa, added and locked by the Launchpad" (each token's owner adds liquidity
+  from the token page).
+- Roadmap: the independent security audit moves to the "Beyond" card, one item per product
+  (RustCore, RustCore Wallet), instead of an item on each card.
+- README: the launch and import fees have no cap in the contract; they follow the price of MAS
+  and every change is announced publicly first.
+
+### Fixed
+
+- My NFTs (and the new My Balance) could scan an incomplete list of collections or tokens when
+  another page was still loading it: they now wait for the whole list.
+- Presales of tokens with few decimals: the contract gives each wallet whole token units for
+  everything it put in, and the MAS above the last whole unit buy nothing (they go to the
+  presale's owner if it succeeds). The contribution form now says how much of the amount buys
+  nothing, from 0.01 MAS, and offers the smallest amount that buys the same tokens; an amount
+  too small to buy any token is refused. "You get" counts what the wallet already put in, as
+  the contract does (finding #10 of the 2026-11-05 audit).
+
+### Security
+
+- **RC-Token v2**, the token template of new launches: every address a call names — recipient,
+  owner, spender — must be a valid address. v1 took any text, the empty address too, and the
+  standard's allowance key could then be shared by two different allowances (audit 2026-11-05
+  #6). Tokens already launched keep their code. Its source ships for "Download original code"
+  like v1's. The app launches only from v2: on a Launchpad still holding v1, token launches wait
+  until the admin uploads v2 (Admin → Templates).
+- **Fair Launch v1.1.0** (audit 2026-12-12, FL-1 and FL-2): on v1.0.0 anyone could create a
+  launch token's Dusa pools in advance, at a wrong price, on every bin step, for a few MAS each;
+  the sold-out launch then could never move to Dusa, and its curve took no sells. v1.1.0 creates
+  the pool itself, empty, in the launch's own transaction, at the price the curve will end at
+  (its creator pays its storage, ~9.4 MAS), and its token, **RC-Meme v1**, goes only to wallets
+  and to the Fair Launch contract until the graduation opens its transfers: no contract, so no
+  pool, can receive it before, and nobody can trade in the pool or move its price. The
+  graduation checks the pool is still at that price. If a sold-out launch still isn't on Dusa
+  7 days later, its curve takes sells again. RC-Meme (RC-Token v2 cut down: fixed supply, no
+  owner) is kept in the contract from its deployment, so the Launchpad's admin can no longer
+  change what Fair launches deploy; buys and sells hold a lock; the settings can't name another
+  Launchpad or other Dusa contracts. RC-Meme's source ships with the app
+  (`public/templates/rc-meme/v1`, rebuilt to the same bytes by `npm run check:templates`), and
+  `rc-meme.wasm` with the release's contracts; `npm run verify` compares the newest Fair Launch
+  contract and its token code with the build.
+- Release workflow in two jobs (audit 2026-11-05 #3): the checks, tests and builds run with a
+  token that can only read, and a separate job, with no checkout and no npm, is the only one that
+  can publish the release. A new CI workflow runs the app's and the contracts' tests and builds on
+  every pull request and every push to master (audit 2026-11-05 #13).
+- Angular 22.2.7 (CLI and build 22.2.8), and patched dependencies from `npm audit fix`: no
+  high-severity advisory is left (there were 6, all in build and test tools, and in
+  `follow-redirects`, which the app's bundle doesn't use; finding #12 of the 2026-11-05 audit),
+  nor the moderate one in `css-what` (a build tool). The 11 moderate ones left come from `uuid`
+  through the wallet library's MetaMask dependencies.
+- My Balance never values a token above the MAS behind its price: its Dusa pool's MAS, or the
+  MAS in its bonding curve, since selling all of it couldn't bring more. Anyone can make a pool
+  of a few nanoMAS at any price, so a token sent to many wallets could otherwise show a large,
+  made-up value. A capped value shows as "≤ $…", with "capped by its pool" (or curve) beside it
+  (audit 2026-12-12 UI-1).
+- /admin reads the project lists only from the chain, never from the RustCore API (a list the API
+  served on another page is read again), and reads a project's record again right before Verify,
+  Hide or Remove: if it no longer matches the one on screen (contract, symbol, flags), nothing is
+  sent and the chain's record takes its place (audit 2026-12-12 UI-3).
+
 ## [1.10.2] — 2026-11-27
 
 Works with the Launchpad contract **v1.8.0** and the Fair Launch contract **v1.0.0**, both live on
@@ -481,6 +606,7 @@ raised, marketplace 1% of each sale. Not independently audited yet.
   one-step admin transfer, and upgrade storage paid from escrow. The app launches only from
   templates whose source it ships, checked by hash.
 
+[1.11.0]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.11.0
 [1.10.2]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.10.2
 [1.10.1]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.10.1
 [1.10.0]: https://github.com/RustCoreMassa/rust-core/releases/tag/v1.10.0

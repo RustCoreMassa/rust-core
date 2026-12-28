@@ -15,6 +15,14 @@ const TEMPLATE_FILES: Record<string, string[]> = {
     'assembly/lib/mutable.ts',
     'assembly/lib/validation.ts',
   ],
+  'rc-token/v2': [
+    'package.json',
+    'asconfig.json',
+    'assembly/contracts/rc-token.ts',
+    'assembly/lib/ownable.ts',
+    'assembly/lib/mutable.ts',
+    'assembly/lib/validation.ts',
+  ],
   'rc-collection/v1': [
     'package.json',
     'asconfig.json',

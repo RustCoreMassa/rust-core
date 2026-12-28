@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { RouterLink, RouterLinkActive } from '@angular/router';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
 import { UpgradeProposal } from '../../core/launchpad/records';
 import { NetworkStore } from '../../core/network/network-store';
@@ -52,6 +53,7 @@ export class SiteHeader {
   /** The wallet is the Launchpad admin (or was offered the role): show the Admin link. */
   protected readonly showAdmin = signal(false);
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly api = inject(IndexerApi);
   private adminCheck = 0;
   /**
    * A pending upgrade of the Launchpad's code, shown to everyone on every page during its 72 h
@@ -129,7 +131,11 @@ export class SiteHeader {
     this.upgrade.set(null);
     if (!launchpad) return;
     try {
-      const upgrade = await this.launchpad.pendingUpgrade();
+      const upgrade = await this.api.or(
+        'pending upgrade',
+        () => this.launchpad.pendingUpgrade(),
+        async () => (await this.api.launchpadSettings()).pendingUpgrade,
+      );
       if (check === this.upgradeCheck) this.upgrade.set(upgrade);
     } catch {
       // Not critical: checked again on the next network change or reload.

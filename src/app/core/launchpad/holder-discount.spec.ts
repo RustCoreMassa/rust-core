@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { IndexerApi } from '../indexer/indexer-api';
 import { WalletStore } from '../wallet/wallet-store';
 import { lessDiscount, lessDiscountBps } from './discount';
 import { HolderDiscountStore } from './holder-discount';
@@ -77,5 +78,38 @@ describe('HolderDiscountStore', () => {
     expect(old.store.program()).toBeNull();
     expect(old.store.bps()).toBe(0);
     expect(old.discountFor).not.toHaveBeenCalled();
+  });
+
+  it('falls back on the RustCore API: one NFT of the collection is enough', async () => {
+    const down = async (): Promise<never> => {
+      throw new TypeError('chain down');
+    };
+    const ownerNfts = vi.fn(async (owner: string) =>
+      owner === HOLDER ? [{ collection: 'AS1other' }, { collection: PASS }] : [],
+    );
+    const api = {
+      or: (_: string, chain: () => Promise<unknown>, fromApi: () => Promise<unknown>) =>
+        chain().catch(() => fromApi()),
+      launchpadSettings: async () => ({ holderDiscount: { collection: PASS, bps: 1_000 } }),
+      ownerNfts,
+    };
+    const wallet = signal<string | null>(HOLDER);
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: LaunchpadReader,
+          useValue: { address: signal('AS1launchpad'), holderDiscount: down, discountFor: down },
+        },
+        { provide: WalletStore, useValue: { address: wallet } },
+        { provide: IndexerApi, useValue: api },
+      ],
+    });
+    const store = TestBed.inject(HolderDiscountStore);
+    await store.refresh();
+    expect(store.program()).toEqual({ collection: PASS, bps: 1_000 });
+    expect(store.bps()).toBe(1_000);
+    wallet.set('AU1nobody');
+    await store.refresh();
+    expect(store.bps()).toBe(0);
   });
 });

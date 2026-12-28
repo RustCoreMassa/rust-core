@@ -12,7 +12,14 @@ import {
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { Args, ArrayTypes } from '@massalabs/massa-web3';
-import { LaunchpadReader, WHITELIST_BATCH } from '../../core/launchpad/launchpad-reader';
+import { IndexerApi } from '../../core/indexer/indexer-api';
+import {
+  LaunchpadReader,
+  RECLAIM_VERSION,
+  WHITELIST_BATCH,
+  atLeast,
+} from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import {
   CANCEL_COINS,
   CLAIM_COINS,
@@ -24,6 +31,7 @@ import {
 } from '../../core/launchpad/presale-cost';
 import {
   PHASE_LABELS,
+  UNUSED_NOTICE,
   bpsPercent,
   claimable,
   contributionError,
@@ -37,6 +45,8 @@ import {
   presalePhase,
   reachesSoftCap,
   timeLeft,
+  unitsBought,
+  wholeUnitsAmount,
 } from '../../core/launchpad/presale-state';
 import { PRESALE_OPEN, Presale, Project, tokensFor } from '../../core/launchpad/records';
 import { TokenReader } from '../../core/launchpad/token-reader';
@@ -54,6 +64,7 @@ import { ProjectLogo } from '../../shared/ui/project-logo/project-logo';
 import { priceNano } from '../create/collection-draft';
 import { parseAddresses } from '../create/presale-draft';
 import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
+import { ApiNote } from '../../shared/ui/api-note/api-note';
 
 type Busy =
   | 'contribute'
@@ -69,9 +80,22 @@ type Busy =
   | null;
 
 /** One presale: terms, progress, and the action that fits its phase and the wallet. */
+/** What the page shows, read from the chain or from the RustCore API. */
+interface PresaleView {
+  presale: Presale;
+  token: Project | null;
+  bare: { decimals: number; symbol: string } | null;
+  mine: bigint;
+  listed: boolean | null;
+  claimed: bigint;
+  pulls: boolean;
+  reclaimable: bigint;
+}
+
 @Component({
   selector: 'app-presale-page',
   imports: [
+    ApiNote,
     ExplorerLink,
     DusaCard,
     DatePipe,
@@ -88,6 +112,8 @@ type Busy =
 })
 export class PresalePage {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly api = inject(IndexerApi);
+  private readonly registry = inject(Registry);
   private readonly tokens = inject(TokenReader);
   private readonly transactions = inject(Transactions);
   protected readonly network = inject(NetworkStore);
@@ -98,6 +124,8 @@ export class PresalePage {
 
   /** undefined = loading, null = not found. */
   protected readonly presale = signal<Presale | null | undefined>(undefined);
+  /** When the page shows the RustCore API's copy (the chain didn't answer): its sync time. */
+  protected readonly fromApi = signal<{ syncedAt: Date | null } | null>(null);
   protected readonly token = signal<Project | null>(null);
   protected readonly codeRisk = computed(() => {
     const token = this.token();
@@ -153,7 +181,11 @@ export class PresalePage {
     const amount = this.amountNano();
     if (!p || this.amount() === '') return null;
     if (amount === null) return 'Enter an amount in MAS.';
-    return contributionError(p, this.mine(), amount, this.now(), this.listed() ?? true);
+    const error = contributionError(p, this.mine(), amount, this.now(), this.listed() ?? true);
+    if (error) return error;
+    if (!unitsBought(p.rate, this.mine(), amount))
+      return `Too little to buy any ${this.symbol() || 'token'}.`;
+    return null;
   });
   /** Before the public phase of a whitelist presale. */
   protected readonly whitelistPhase = computed(() => {
@@ -197,11 +229,28 @@ export class PresalePage {
     const p = this.presale();
     return p ? maxContribution(p, this.mine()) : 0n;
   });
-  /** Tokens the typed amount buys. */
+  /** Tokens the typed amount adds to the wallet's (the contract rounds the wallet's total). */
   protected readonly preview = computed(() => {
     const p = this.presale();
     const amount = this.amountNano();
-    return p && amount ? formatUnits(tokensFor(amount, p.rate), this.decimals()) : '';
+    return p && amount
+      ? formatUnits(unitsBought(p.rate, this.mine(), amount), this.decimals())
+      : '';
+  });
+  /**
+   * MAS of the typed amount that buy no token unit, when worth a notice, and the amount without
+   * them when the presale's rules accept it (null otherwise).
+   */
+  protected readonly rounding = computed(() => {
+    const p = this.presale();
+    const amount = this.amountNano();
+    if (!p || !amount || this.amountError()) return null;
+    const whole = wholeUnitsAmount(p.rate, this.mine(), amount);
+    const unused = amount - whole;
+    if (unused < UNUSED_NOTICE) return null;
+    const accepted =
+      contributionError(p, this.mine(), whole, this.now(), this.listed() ?? true) === null;
+    return { unused, whole: accepted ? whole : null };
   });
   protected readonly myTokens = computed(() => {
     const p = this.presale();
@@ -289,6 +338,11 @@ export class PresalePage {
 
   protected useMax(): void {
     this.amount.set(formatUnits(this.maxNow(), 9).replace(/,/g, ''));
+  }
+
+  /** Types the least amount that buys the same tokens (see `rounding`). */
+  protected useWhole(amount: bigint): void {
+    this.amount.set(formatUnits(amount, 9).replace(/,/g, ''));
   }
 
   protected connect(): void {
@@ -397,33 +451,27 @@ export class PresalePage {
       return;
     }
     try {
-      const presale = await this.launchpad.presale(BigInt(id));
-      const token = await this.launchpad.projectByAddress(presale.token).catch(() => null);
-      const bare = token
-        ? null
-        : {
-            decimals: await this.tokens.decimals(presale.token),
-            symbol: await this.tokens.text(presale.token, 'symbol').catch(() => ''),
-          };
-      const mine = me ? await this.launchpad.contribution(presale.id, me) : 0n;
-      const listed =
-        me && presale.whitelist ? await this.launchpad.isWhitelisted(presale.id, me) : null;
-      const claimed =
-        me && mine && hasVesting(presale) ? await this.launchpad.claimed(presale.id, me) : 0n;
-      const pulls = await this.launchpad.supportsReclaim();
-      const reclaimable =
-        pulls && me === presale.creator && presale.status !== PRESALE_OPEN
-          ? await this.launchpad.reclaimable(presale.id)
-          : 0n;
+      let view: PresaleView;
+      let fromApi: { syncedAt: Date | null } | null = null;
+      try {
+        view = await this.chainView(BigInt(id), me);
+      } catch (err) {
+        if (/Unknown presale/.test(err instanceof Error ? err.message : '')) throw err;
+        const read = () => this.apiView(BigInt(id), me);
+        const found = await this.api.fallback('presale', err, read);
+        view = found.value;
+        fromApi = { syncedAt: found.syncedAt };
+      }
       if (run !== this.run) return;
-      this.pulls.set(pulls);
-      this.reclaimable.set(reclaimable);
-      this.listed.set(listed);
-      this.claimed.set(claimed);
-      this.presale.set(presale);
-      this.token.set(token);
-      this.bare.set(bare);
-      this.mine.set(mine);
+      this.fromApi.set(fromApi);
+      this.pulls.set(view.pulls);
+      this.reclaimable.set(view.reclaimable);
+      this.listed.set(view.listed);
+      this.claimed.set(view.claimed);
+      this.presale.set(view.presale);
+      this.token.set(view.token);
+      this.bare.set(view.bare);
+      this.mine.set(view.mine);
       this.now.set(Date.now());
     } catch (err) {
       if (run !== this.run) return;
@@ -431,5 +479,51 @@ export class PresalePage {
       if (/Unknown presale/.test(message)) this.presale.set(null);
       else this.error.set(toUserMessage(err));
     }
+  }
+
+  protected retry(): void {
+    void this.load(this.id(), this.wallet.address());
+  }
+
+  private async chainView(id: bigint, me: string | null): Promise<PresaleView> {
+    const presale = await this.launchpad.presale(id);
+    const token = await this.registry.byAddress(presale.token).catch(() => null);
+    const bare = token
+      ? null
+      : {
+          decimals: await this.tokens.decimals(presale.token),
+          symbol: await this.tokens.text(presale.token, 'symbol').catch(() => ''),
+        };
+    const mine = me ? await this.launchpad.contribution(presale.id, me) : 0n;
+    const listed =
+      me && presale.whitelist ? await this.launchpad.isWhitelisted(presale.id, me) : null;
+    const claimed =
+      me && mine && hasVesting(presale) ? await this.launchpad.claimed(presale.id, me) : 0n;
+    const pulls = await this.launchpad.supportsReclaim();
+    const reclaimable =
+      pulls && me === presale.creator && presale.status !== PRESALE_OPEN
+        ? await this.launchpad.reclaimable(presale.id)
+        : 0n;
+    return { presale, token, bare, mine, listed, claimed, pulls, reclaimable };
+  }
+
+  /** The same view from the RustCore API: its presales are all of registry tokens. */
+  private async apiView(id: bigint, me: string | null): Promise<PresaleView> {
+    const { presale, reclaimable } = await this.api.presale(id);
+    const token = await this.api.project(presale.token);
+    if (!token) throw new Error(`No token ${presale.token}`);
+    const wallet = me ? await this.api.presaleWallet(id, me) : null;
+    const version = (await this.api.ready())?.version ?? '';
+    const pulls = atLeast(version, RECLAIM_VERSION);
+    return {
+      presale,
+      token,
+      bare: null,
+      mine: wallet?.contribution ?? 0n,
+      listed: wallet && presale.whitelist ? wallet.whitelisted : null,
+      claimed: wallet?.claimed ?? 0n,
+      pulls,
+      reclaimable: pulls && me === presale.creator ? reclaimable : 0n,
+    };
   }
 }

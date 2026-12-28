@@ -9,9 +9,11 @@ import {
   untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { IndexerApi } from '../../core/indexer/indexer-api';
 import { CollectionReader, CollectionState } from '../../core/launchpad/collection-reader';
 import { metadataStability } from '../../core/launchpad/metadata-stability';
 import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import { NftMetadata, NftMetadataLoader } from '../../core/launchpad/nft-metadata';
 import { KIND_COLLECTION, Project } from '../../core/launchpad/records';
 import { NetworkStore } from '../../core/network/network-store';
@@ -246,7 +248,9 @@ import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
 })
 export class NftPage {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly registry = inject(Registry);
   private readonly collections = inject(CollectionReader);
+  private readonly api = inject(IndexerApi);
   private readonly loader = inject(NftMetadataLoader);
   private readonly networks = inject(NetworkStore);
   protected readonly wallet = inject(WalletStore);
@@ -310,7 +314,7 @@ export class NftPage {
     const id = BigInt(tokenId);
     try {
       if (this.launchpad.address()) {
-        const project = await this.launchpad.projectByAddress(address);
+        const project = await this.registry.byAddress(address);
         if (run !== this.run) return;
         this.project.set(project?.kind === KIND_COLLECTION ? project : null);
       }
@@ -318,8 +322,12 @@ export class NftPage {
       if (run !== this.run) return;
       this.owner.set(owner);
       if (!owner) return;
-      void this.collections
-        .state(address)
+      void this.api
+        .or(
+          'collection',
+          () => this.collections.state(address),
+          () => this.api.collectionContract(address),
+        )
         .then((state) => run === this.run && this.state.set(state))
         .catch(() => undefined);
       const uri = await this.collections.uri(address, id);

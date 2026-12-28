@@ -11,11 +11,18 @@ import {
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { LaunchpadReader } from '../../core/launchpad/launchpad-reader';
+import { IndexerApi } from '../../core/indexer/indexer-api';
+import {
+  LaunchpadReader,
+  TOKENOMICS_VERSION,
+  atLeast,
+} from '../../core/launchpad/launchpad-reader';
+import { Registry } from '../../core/launchpad/registry';
 import { KEEP_ONLY_ORIGINAL, OriginalCode } from '../../core/launchpad/original-code';
 import { ProjectStore } from '../../core/launchpad/project-store';
 import {
   KIND_TOKEN,
+  PRESALE_OPEN,
   Presale,
   Project,
   SOURCE_IMPORTED,
@@ -40,11 +47,13 @@ import { TokenomicsCard } from './tokenomics-card';
 import { TokenomicsDialog } from './tokenomics-dialog';
 import { ExplorerLink } from '../../shared/ui/explorer-link/explorer-link';
 import { explorerAddressUrl } from '../../core/network/explorer';
+import { ApiNote } from '../../shared/ui/api-note/api-note';
 
 /** One token: the registry record plus live reads from its contract. */
 @Component({
   selector: 'app-token-page',
   imports: [
+    ApiNote,
     ExplorerLink,
     DusaCard,
     DatePipe,
@@ -63,6 +72,8 @@ import { explorerAddressUrl } from '../../core/network/explorer';
 })
 export class TokenPage {
   private readonly launchpad = inject(LaunchpadReader);
+  private readonly api = inject(IndexerApi);
+  private readonly registry = inject(Registry);
   private readonly tokens = inject(TokenReader);
   private readonly store = inject(ProjectStore);
   private readonly originalCode = inject(OriginalCode);
@@ -77,6 +88,8 @@ export class TokenPage {
   /** The admin removed this contract from the registry (v1.2.0+). */
   protected readonly removed = signal(false);
   protected readonly state = signal<TokenState | null>(null);
+  /** When the contract's data is the RustCore API's copy (the chain didn't answer). */
+  protected readonly fromApi = signal<{ syncedAt: Date | null } | null>(null);
   /** The token's open presale; undefined while loading. */
   protected readonly presale = signal<Presale | null | undefined>(undefined);
   /** Declared tokenomics; null when none, undefined while loading (or before Launchpad v1.1.0). */
@@ -199,6 +212,10 @@ export class TokenPage {
     if (run === this.loadRun) this.symbolClash.set(status === 'free' ? null : status);
   }
 
+  protected retry(): void {
+    void this.load(this.address());
+  }
+
   private async load(address: string): Promise<void> {
     const run = ++this.loadRun;
     this.project.set(undefined);
@@ -207,10 +224,11 @@ export class TokenPage {
     this.presale.set(undefined);
     this.tokenomics.set(undefined);
     this.codeModified.set(null);
+    this.fromApi.set(null);
     this.symbolClash.set(null);
     this.error.set(null);
     try {
-      const project = await this.launchpad.projectByAddress(address);
+      const project = await this.registry.byAddress(address);
       if (run !== this.loadRun) return;
       this.project.set(project && project.kind === KIND_TOKEN ? project : null);
       if (!project || project.kind !== KIND_TOKEN) {
@@ -219,20 +237,45 @@ export class TokenPage {
         return;
       }
       if (project.source === SOURCE_IMPORTED) void this.loadSymbolClash(project, run);
-      const state = await this.tokens.state(address);
+      const read = await this.api.orWithSource(
+        'token',
+        async () => ({
+          ...(await this.tokens.state(address)),
+          codeHash: await this.tokens.codeHash(address),
+        }),
+        () => this.api.token(address),
+      );
       if (run !== this.loadRun) return;
+      const { codeHash, ...state } = read.value;
       this.state.set(state);
-      const supported = await this.launchpad.supportsTokenomics().catch(() => false);
-      const tokenomics = supported
-        ? await this.launchpad.tokenomics(project.id).catch(() => null)
-        : undefined;
+      this.fromApi.set(read.fromApi ? { syncedAt: read.syncedAt } : null);
+      this.codeModified.set(codeHash !== hex(project.codeHash));
+      const tokenomics = await this.api
+        .or<Tokenomics | null | undefined>(
+          'tokenomics',
+          async () =>
+            (await this.launchpad.supportsTokenomics())
+              ? await this.launchpad.tokenomics(project.id)
+              : undefined,
+          async () =>
+            atLeast((await this.api.ready())?.version ?? '', TOKENOMICS_VERSION)
+              ? await this.api.tokenomics(address)
+              : undefined,
+        )
+        .catch(() => undefined);
       if (run !== this.loadRun) return;
       this.tokenomics.set(tokenomics);
-      const presale = await this.launchpad.presaleOf(address).catch(() => null);
-      if (run !== this.loadRun) return;
-      this.presale.set(presale);
-      const current = await this.tokens.codeHash(address);
-      if (run === this.loadRun) this.codeModified.set(current !== hex(project.codeHash));
+      const presale = await this.api
+        .or(
+          'presale',
+          () => this.launchpad.presaleOf(address),
+          async () =>
+            (await this.api.presales()).find(
+              (p) => p.token === address && p.status === PRESALE_OPEN,
+            ) ?? null,
+        )
+        .catch(() => null);
+      if (run === this.loadRun) this.presale.set(presale);
     } catch (err) {
       if (run === this.loadRun) this.error.set(toUserMessage(err));
     }

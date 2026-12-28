@@ -1,6 +1,6 @@
 {
   "name": "rust-core",
-  "version": "1.10.2",
+  "version": "1.11.0",
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
@@ -16,12 +16,12 @@
   "author": "Whisky098",
   "packageManager": "npm@11.12.1",
   "dependencies": {
-    "@angular/common": "^22.1.0",
-    "@angular/compiler": "^22.1.0",
-    "@angular/core": "^22.1.0",
-    "@angular/forms": "^22.1.0",
-    "@angular/platform-browser": "^22.1.0",
-    "@angular/router": "^22.1.0",
+    "@angular/common": "^22.2.7",
+    "@angular/compiler": "^22.2.7",
+    "@angular/core": "^22.2.7",
+    "@angular/forms": "^22.2.7",
+    "@angular/platform-browser": "^22.2.7",
+    "@angular/router": "^22.2.7",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/space-grotesk": "^5.3.0",
     "@massalabs/massa-web3": "^5.4.0",
@@ -32,9 +32,9 @@
     "tslib": "^2.3.0"
   },
   "devDependencies": {
-    "@angular/build": "^22.1.8",
-    "@angular/cli": "^22.1.8",
-    "@angular/compiler-cli": "^22.1.0",
+    "@angular/build": "^22.2.8",
+    "@angular/cli": "^22.2.8",
+    "@angular/compiler-cli": "^22.2.7",
     "jsdom": "^28.0.0",
     "prettier": "^3.8.1",
     "typescript": "~6.0.2",

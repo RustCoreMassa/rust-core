@@ -1,4 +1,5 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { IndexerApi } from '../indexer/indexer-api';
 import { WalletStore } from '../wallet/wallet-store';
 import { LaunchpadReader } from './launchpad-reader';
 import { HolderDiscount } from './records';
@@ -12,6 +13,7 @@ import { HolderDiscount } from './records';
 export class HolderDiscountStore {
   private readonly launchpad = inject(LaunchpadReader);
   private readonly wallet = inject(WalletStore);
+  private readonly api = inject(IndexerApi);
 
   private readonly _program = signal<HolderDiscount | null>(null);
   private readonly _bps = signal(0);
@@ -41,8 +43,23 @@ export class HolderDiscountStore {
     let program: HolderDiscount | null = null;
     let bps = 0;
     try {
-      if (this.launchpad.address()) program = await this.launchpad.holderDiscount();
-      if (program && address) bps = await this.launchpad.discountFor(address);
+      if (this.launchpad.address())
+        program = await this.api.or(
+          'holder discount',
+          () => this.launchpad.holderDiscount(),
+          async () => (await this.api.launchpadSettings()).holderDiscount,
+        );
+      const p = program;
+      if (p && address)
+        bps = await this.api.or(
+          'discount',
+          () => this.launchpad.discountFor(address),
+          // The contract's rule: one NFT of the program's collection is enough.
+          async () =>
+            (await this.api.ownerNfts(address)).some((n) => n.collection === p.collection)
+              ? p.bps
+              : 0,
+        );
     } catch {
       // Unknown means no discount shown; the contract decides the real fee anyway.
     }

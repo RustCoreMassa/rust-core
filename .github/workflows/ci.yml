@@ -1,0 +1,93 @@
+# Checks every pull request, and every push to master, the way a release would — without
+# publishing anything (audit 2026-11-05 #13): the app's tests, production build and boot
+# check; the contracts' build, tests and the templates the app launches from.
+#
+# Read-only token, no secrets: a pull request from a fork runs with the same rights as anyone.
+# Same pinned first-party actions as the release workflow.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, pinned by commit
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js (version pinned in .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0, pinned by commit
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install exact dependencies
+        run: npm ci
+
+      - name: Type-check the app and its tests
+        run: |
+          npx tsc -p tsconfig.app.json --noEmit
+          npx tsc -p tsconfig.spec.json --noEmit
+
+      - name: Run the app tests
+        run: npx ng test --watch=false
+
+      - name: Production build
+        run: npx ng build
+
+      - name: The built app must boot
+        run: npm run smoke
+
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, pinned by commit
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js (version pinned in .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0, pinned by commit
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            smart-contract/package-lock.json
+
+      - name: Install exact dependencies
+        # The app's too: the templates check reads the app's list of known templates.
+        run: |
+          npm ci
+          npm ci --prefix smart-contract
+
+      - name: Build the contracts
+        run: npm run build --prefix smart-contract
+
+      - name: Run the contract tests
+        run: npm test --prefix smart-contract
+
+      - name: Templates must be the ones the app launches from
+        working-directory: smart-contract
+        run: npm run check:templates

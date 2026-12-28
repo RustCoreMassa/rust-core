@@ -27,6 +27,9 @@
     @if (error(); as message) {
       <div class="notice notice-error" role="alert">{{ message }}</div>
     }
+    @if (fromApi(); as from) {
+      <app-api-note what="this list comes" [syncedAt]="from.syncedAt" (retry)="retry()" />
+    }
 
     @if (presales() === null) {
       <div class="grid">

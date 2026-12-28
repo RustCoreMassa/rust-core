@@ -73,8 +73,16 @@ Actions. It builds from exactly the tagged commit, in public, and:
 - publishes a [GitHub Release](https://github.com/RustCoreMassa/rust-core/releases)
   with the changelog notes, the app as `rust-core-vX.Y.Z.zip` with `SHA256SUMS`, and
   the compiled contracts (`launchpad.wasm`, `rc-token.wasm`, `rc-collection.wasm`,
-  `fair-launch.wasm`) as
+  `fair-launch.wasm`, `rc-meme.wasm`) as
   `rust-core-contracts-vX.Y.Z.zip` with `SHA256SUMS-contracts`.
+
+All the checks, tests and builds run in a `build` job whose token can only read: no npm
+dependency or script ever runs next to a token that can write. A separate `publish` job gets only
+the packaged files (checked against the digest the build job recorded), with no checkout and no
+npm, and is the only one allowed to create the release.
+
+Every pull request, and every push to `master`, runs the same tests and builds in the
+[CI workflow](../.github/workflows/ci.yml), which publishes nothing.
 
 A version bump without a tag publishes nothing. A release never deploys a contract: deploys and
 upgrades are separate, deliberate steps (below).
@@ -144,10 +152,11 @@ storage).
 
 A fresh buildnet deployment starts with an empty registry; that's fine for the test network.
 
-**Fair Launch.** `npm run deploy:fair-launch` writes `deployments/fair-launch-buildnet.json`
-(move the old one to `deployments/history/` first); put the address in
-`NETWORKS.buildnet.fairLaunchAddress`, then run `npx tsx src/e2e-fair-launch.ts` (about the
-target + 15 MAS, ~15 minutes with the 10-minute least time on the curve) and, for a release
+**Fair Launch.** Raise the previous contract's launch fee out of reach (see "Fair Launch on
+mainnet"), then `npm run deploy:fair-launch` writes `deployments/fair-launch-buildnet.json`
+(move the old one to `deployments/history/` first); put the printed entry first in
+`NETWORKS.buildnet.fairLaunches`, then run `npx tsx src/e2e-fair-launch.ts` (about the target +
+25 MAS, ~15 minutes with the 10-minute least time on the curve) and, for a release
 that changes the contract, the load test `TRADES=1000 WALLETS=30 npx tsx
 src/stress-fair-launch.ts` (~35 minutes). See [FAIR_LAUNCH.md](FAIR_LAUNCH.md).
 
@@ -167,16 +176,30 @@ src/stress-fair-launch.ts` (~35 minutes). See [FAIR_LAUNCH.md](FAIR_LAUNCH.md).
 ### Fair Launch on mainnet
 
 The Fair Launch contract has no upgrade function: a new version is a new deployment, and the
-launches already made stay on the old one (its trading and graduation keep working).
+launches already made stay on the old one (its trading and graduation keep working). Launch ids
+go on from one contract to the next (docs/FAIR_LAUNCH.md, "Versions").
 
-0. From the release tag's build, compare `fair-launch.wasm` with `SHA256SUMS-contracts`.
-1. In `.env`, the admin account's `PRIVATE_KEY` and, if they differ from the defaults, the
+0. Build from the commit you will tag (`npm run build && npm run check:templates`), and after
+   the tag compare `fair-launch.wasm` and `rc-meme.wasm` with `SHA256SUMS-contracts`: the commit
+   that adds the address changes no contract source.
+1. Stop new launches on the previous contract: on `/admin`, in its card's settings, raise the
+   launch fee to **1 000 000 000 MAS** (not more: the contract measures payments in a signed
+   64-bit number, which a fee above ~9 200 000 000 MAS would overflow). Pausing it would stop its
+   buys too. The deploy refuses while the previous contract still takes launches.
+2. In `.env`, the admin account's `PRIVATE_KEY` and, if they differ from the defaults, the
    `FAIR_*` values: the defaults for mainnet are a 50 MAS launch fee, 1% on trades, 2% at
    graduation, a 100 000 MAS target, 24 hours on the curve at least and 980 M gas for the
-   self-graduation (user decisions of 2026-11-16).
-2. `NETWORK=mainnet npm run deploy:fair-launch` writes `deployments/fair-launch-mainnet.json`.
-3. Put the address in `NETWORKS.mainnet.fairLaunchAddress`; the app release that carries it goes
-   out next. The settings can change later from the Fair Launch section of `/admin`.
+   self-graduation (user decisions of 2026-11-16). `PREVIOUS_FAIR_LAUNCH` defaults to the newest
+   contract in `networks.ts`.
+3. Move the previous `deployments/fair-launch-mainnet.json` to `deployments/history/`, then
+   `NETWORK=mainnet npm run deploy:fair-launch`: it deploys with RC-Meme's code, the first id
+   after the previous contract's last and that contract's address, checks them on-chain and
+   writes `deployments/fair-launch-mainnet.json`.
+4. Put the printed entry first in `NETWORKS.mainnet.fairLaunches`, and the address with its
+   `first_id` first in the RustCore API's `massa.fair_launches` (`config/mainnet.toml`, or a
+   `RUSTCORE_CONFIG` file on the server); the app release that carries it goes out next.
+   `NETWORK=mainnet npm run verify` compares the contract and its token code with the build. The
+   settings can change later from the Fair Launch section of `/admin`.
 
 ### Upgrading the Launchpad
 

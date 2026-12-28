@@ -19,6 +19,16 @@ export interface Milestone {
 /** Newest first. */
 export const MILESTONES: readonly Milestone[] = [
   {
+    date: 'Dec 2026',
+    product: 'RustCore',
+    title: 'RustCore 1.11 — My Balance',
+    text:
+      'My dashboard opens on My Balance: your MAS and every RustCore token you hold, valued from ' +
+      'Dusa’s pools, with a ring of how it splits. When the chain doesn’t answer, pages read the ' +
+      'RustCore API instead and say so. New tokens get RC-Token v2, a safer template, and new ' +
+      'memecoins a Fair Launch contract whose move to Dusa nobody can block.',
+  },
+  {
     date: 'Nov 2026',
     product: 'Wallet',
     title: 'RustCore Wallet on Firefox Add-ons',
@@ -221,18 +231,17 @@ export const ROADMAP: readonly RoadmapTrack[] = [
       done('Liquidity on Dusa from the token page'),
       done('RustCore: one app, a new look (1.9)'),
       done('Explorer links on every address (1.10)'),
+      done('My Balance, with prices from Dusa (1.11)'),
     ],
   },
   {
     tag: 'RustCore · Next',
     title: 'Launchpad extras',
-    status: 'In progress',
+    status: 'Live',
     items: [
       done('Presale whitelist & vesting (contract v1.8.0)'),
       done('Contract v1.8.0 on mainnet'),
-      next('Token payments on the marketplace'),
       done('Connection with RustCore Wallet'),
-      next('Independent security audit'),
     ],
   },
   {
@@ -246,7 +255,7 @@ export const ROADMAP: readonly RoadmapTrack[] = [
       done('A least time on the curve, Core Keepers discount'),
       done('Admin tools: hide a launch, settings, fees'),
       done('Live on mainnet'),
-      next('Independent security audit'),
+      done('A move to Dusa nobody can block (1.11)'),
     ],
   },
   {
@@ -260,7 +269,6 @@ export const ROADMAP: readonly RoadmapTrack[] = [
       done('Custom tokens and .massa registration'),
       done('On Massa’s official DeWeb gateway'),
       done('NFT gallery'),
-      next('Independent security audit'),
       next('Translations'),
     ],
   },
@@ -293,6 +301,8 @@ export const ROADMAP: readonly RoadmapTrack[] = [
     title: 'Beyond',
     status: 'Exploring',
     items: [
+      next('Independent security audit of RustCore'),
+      next('Independent security audit of RustCore Wallet'),
       next('More tools for the Massa ecosystem, in this app'),
       next('Hardware-wallet support'),
     ],

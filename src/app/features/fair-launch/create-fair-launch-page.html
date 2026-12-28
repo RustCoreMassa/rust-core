@@ -102,6 +102,10 @@
             <dd>{{ contractCost() | mas }}</dd>
           </div>
           <div>
+            <dt>Its Dusa pool (storage)</dt>
+            <dd>about {{ poolCost | mas }}</dd>
+          </div>
+          <div>
             <dt>Trading fee on the curve</dt>
             <dd>{{ c.tradeFeeBps / 100 }}%</dd>
           </div>
@@ -117,14 +121,14 @@
           }
           <div>
             <dt>You pay now</dt>
-            <dd>{{ cost() | mas }}</dd>
+            <dd>about {{ cost() | mas }}</dd>
           </div>
         </dl>
         <app-holder-discount-note />
         @if (c.paused) {
           <div class="notice">New launches are paused for now.</div>
         }
-      } @else {
+      } @else if (!error()) {
         <span class="skeleton" style="width: 60%"></span>
       }
 
@@ -149,7 +153,9 @@
         </button>
       }
       <p class="hint">
-        Sent with a 1 MAS margin for the launch's record; what it doesn't use comes back.
+        The Dusa pool is made now, empty, at the price the curve ends at: it gets the liquidity when
+        the curve sells out. Sent with up to 12 MAS for the pool and a 1 MAS margin for the launch's
+        record; what they don't use comes back.
       </p>
     </div>
   }

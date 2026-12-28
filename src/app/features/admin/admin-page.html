@@ -388,8 +388,19 @@
         @if (projectsLoading()) {
           <span class="hint">Loading the projects…</span>
         }
+        @if (projectsError(); as message) {
+          <div class="notice" role="alert">
+            The projects couldn't be read from the chain ({{ message }}). This page acts only on the
+            chain's records, never on the RustCore API's.
+            <button class="btn btn-ghost btn-sm" type="button" (click)="reloadProjects()">
+              Try again
+            </button>
+          </div>
+        }
         @if (!query() && !results().total) {
-          <p class="muted">Nothing verified or hidden yet. Search to find a project.</p>
+          @if (!projectsError()) {
+            <p class="muted">Nothing verified or hidden yet. Search to find a project.</p>
+          }
         } @else if (query() && !results().total) {
           <p class="muted">No match.</p>
         } @else {
@@ -738,7 +749,7 @@
     }
   }
 
-  @if (fair.address()) {
-    <app-fair-launch-admin />
+  @for (contract of fair.contracts(); track contract.address) {
+    <app-fair-launch-admin [contract]="contract" />
   }
 </section>

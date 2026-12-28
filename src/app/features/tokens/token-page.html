@@ -29,6 +29,9 @@
     </div>
   } @else {
     @let p = project()!;
+    @if (fromApi(); as from) {
+      <app-api-note [syncedAt]="from.syncedAt" (retry)="retry()" />
+    }
     <div class="card hero-card" [class.with-banner]="banner()">
       @if (banner()) {
         <img class="banner" [src]="banner()" alt="" decoding="async" referrerpolicy="no-referrer" />

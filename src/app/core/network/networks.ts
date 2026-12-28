@@ -24,6 +24,20 @@ export interface DusaConfig {
   readonly binSteps: readonly number[];
   /** Dusa's app, for links to a pool; null when it has none for this network. */
   readonly appUrl: string | null;
+  /**
+   * The dollar token whose MAS pools give MAS its USD price (USDC.e on mainnet: 6 decimals,
+   * pools in this Factory); null where there is none.
+   */
+  readonly usd: { readonly token: string; readonly decimals: number } | null;
+}
+
+/** A Fair Launch SC of a network (NetworkConfig.fairLaunches). */
+export interface FairLaunchContract {
+  readonly address: string;
+  /** Its first launch id: 1 for the first contract, then the previous one's last id + 1. */
+  readonly firstId: bigint;
+  /** Its `version()`, fixed: a Fair Launch contract can't be upgraded. */
+  readonly version: string;
 }
 
 export interface NetworkConfig {
@@ -45,10 +59,13 @@ export interface NetworkConfig {
   /** Dusa on this network; null when it isn't deployed there. */
   readonly dusa: DusaConfig | null;
   /**
-   * The Fair Launch SC (bonding-curve memecoins that list themselves on Dusa) on this network
-   * (smart-contract/deployments/fair-launch-<network>.json); null until it is deployed there.
+   * The Fair Launch SCs (bonding-curve memecoins that list themselves on Dusa) on this network,
+   * newest first (smart-contract/deployments/fair-launch-<network>.json, the older ones in
+   * deployments/history/). New launches go to the first; the older ones keep trading theirs.
+   * Launch ids go on from one contract to the next: an id belongs to the newest contract whose
+   * firstId is at most it. Empty until one is deployed there.
    */
-  readonly fairLaunchAddress: string | null;
+  readonly fairLaunches: readonly FairLaunchContract[];
   /**
    * The block explorer (address and operation pages: /address/<a>, /op/<id>); null where there is
    * none. Massa's explorer serves mainnet only (2026-11-16); buildnet links to it too.
@@ -85,9 +102,23 @@ export const NETWORKS: Readonly<Record<NetworkId, NetworkConfig>> = {
       wmas: 'AS12U4TZfNK7qoLyEERBBRDMu8nm5MKoRzPXDXans4v9wdATZedz9',
       binSteps: [20, 25, 50, 100],
       appUrl: 'https://app.dusa.io',
+      usd: { token: 'AS1hCJXjndR4c9vekLWsXGnrdigp4AaZ7uYG3UKFzzKnWVsrNLPJ', decimals: 6 },
     },
-    // smart-contract/deployments/fair-launch-mainnet.json (v1.0.0, deployed 2026-11-17).
-    fairLaunchAddress: 'AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3',
+    fairLaunches: [
+      // smart-contract/deployments/fair-launch-mainnet.json (v1.1.0, deployed 2026-12-28).
+      {
+        address: 'AS1X7qbtBggyX6vedYuy31afGv4vt5SvHzK65g8DUkEzLrKkAa8R',
+        firstId: 3n,
+        version: '1.1.0',
+      },
+      // smart-contract/deployments/history/fair-launch-mainnet-v1.0.0.json (deployed 2026-11-17):
+      // launches #1 and #2, which keep trading there; its launch fee is out of reach.
+      {
+        address: 'AS12PwFGZtxWWa2KGPPdSoGeYMSNkG74NsuFb3SAdz3U52L1twTp3',
+        firstId: 1n,
+        version: '1.0.0',
+      },
+    ],
     explorerUrl: 'https://explorer.massa.net',
   },
   buildnet: {
@@ -108,11 +139,23 @@ export const NETWORKS: Readonly<Record<NetworkId, NetworkConfig>> = {
       wmas: 'AS12FW5Rs5YN2zdpEnqwj4iHUUPt9R4Eqjq2qtpJFNKW3mn33RuLU',
       binSteps: [20],
       appUrl: null,
+      usd: null,
     },
-    // smart-contract/deployments/fair-launch-buildnet.json (v1.0.0: trade history with each
-    // trade's operation, minimum time on the curve 10 min, target 200 MAS). Earlier ones in
-    // deployments/history/.
-    fairLaunchAddress: 'AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF',
+    // smart-contract/deployments/fair-launch-buildnet.json (v1.1.0, from launch #2: target
+    // 200 MAS, minimum time on the curve 10 min), then v1.0.0 (launch #1, closed with a
+    // 1 000 000 000 MAS launch fee). Earlier ones in deployments/history/.
+    fairLaunches: [
+      {
+        address: 'AS12o7udo5ZAicxaQvvb127dgsmZ7Ci9m6hnU1NNDtEXGEQCqtBH2',
+        firstId: 2n,
+        version: '1.1.0',
+      },
+      {
+        address: 'AS1rkVpe7CKC9Ew6meJddQFDrfTGDzJFBGsmbJdhpV4W5QVGvYqF',
+        firstId: 1n,
+        version: '1.0.0',
+      },
+    ],
     // Massa's explorer has no buildnet: links go to the mainnet one anyway (user request,
     // 2026-11-16), to check every link in the development build. Buildnet addresses and
     // operations aren't found there.

@@ -24,6 +24,15 @@ if (!csp?.includes("script-src 'self'") || inlineScript || inlineHandler) {
   );
   process.exit(1);
 }
+// My Balance's made-up holdings (environment.development.ts, /me?demo) must stay out of the
+// published build: its environment.ts has none.
+const demo = readdirSync(dir)
+  .filter((f) => f.endsWith('.js'))
+  .find((f) => readFileSync(join(dir, f), 'utf8').includes('Forge Credits'));
+if (demo) {
+  console.log(`BOOT FAILED: ${demo} holds the development demo balance`);
+  process.exit(1);
+}
 const dom = new JSDOM(html, { url: 'https://rustcore.test/', pretendToBeVisual: true });
 const win = dom.window;
 win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });

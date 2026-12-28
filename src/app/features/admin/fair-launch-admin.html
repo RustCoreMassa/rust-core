@@ -1,13 +1,17 @@
 @if (loadError(); as message) {
   <div class="card">
-    <h2>Fair Launch</h2>
+    <h2>Fair Launch v{{ contract().version }}</h2>
     <div class="notice notice-error" role="alert">{{ message }}</div>
   </div>
 } @else if (status(); as s) {
   @if (isAdmin() || isOffered()) {
     <header class="section-title">
-      <span class="label">Fair Launch</span>
-      <h2>Memecoins on a bonding curve</h2>
+      <span class="label">Fair Launch v{{ s.version }} · launches {{ idRange() }}</span>
+      <h2>
+        {{
+          isCurrent() ? 'Memecoins on a bonding curve' : 'Earlier contract: its launches trade on'
+        }}
+      </h2>
     </header>
 
     <div class="card">
@@ -20,7 +24,7 @@
       <dl class="rows">
         <div>
           <dt>Contract</dt>
-          <dd><app-explorer-link [value]="fair.address()!" /> · v{{ s.version }}</dd>
+          <dd><app-explorer-link [value]="contract().address" /> · v{{ s.version }}</dd>
         </div>
         <div>
           <dt>Admin</dt>
