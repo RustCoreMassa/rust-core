@@ -51,6 +51,7 @@ import {
   holderDiscountFromForm,
   isWasm,
   masText,
+  sameProject,
   templateCoins,
   upgradeCoins,
 } from './admin-forms';
@@ -179,9 +180,9 @@ export class AdminPage {
   protected readonly projectsLoading = computed(
     () => !this.tokens().loaded || !this.collections().loaded,
   );
-  /** A list came from the RustCore API (the chain failed): hidden projects are missing from it. */
-  protected readonly fromApi = computed(
-    () => this.tokens().source?.kind === 'api' || this.collections().source?.kind === 'api',
+  /** Why a list couldn't be read from the chain (the RustCore API is never asked here). */
+  protected readonly projectsError = computed(
+    () => this.tokens().error ?? this.collections().error,
   );
   protected readonly results = computed(() => {
     const q = this.query().trim().toLowerCase();
@@ -257,12 +258,13 @@ export class AdminPage {
         else this.status.set(undefined);
       });
     });
-    // The project lists are read only for the admin (they can be long).
+    // The project lists are read only for the admin (they can be long), and only from the chain
+    // (audit 2026-12-12 UI-3): a list the RustCore API served on another page is read again.
     effect(() => {
       if (!this.isAdmin()) return;
       untracked(() => {
-        void this.store.load(KIND_TOKEN);
-        void this.store.load(KIND_COLLECTION);
+        void this.store.load(KIND_TOKEN, false, true);
+        void this.store.load(KIND_COLLECTION, false, true);
       });
     });
     // adminGuard lets only the admin (or the offered admin) in; a disconnect or an account switch
@@ -353,16 +355,46 @@ export class AdminPage {
   }
 
   protected reloadProjects(): void {
-    void this.store.load(KIND_TOKEN, true);
-    void this.store.load(KIND_COLLECTION, true);
+    void this.store.load(KIND_TOKEN, true, true);
+    void this.store.load(KIND_COLLECTION, true, true);
   }
 
   protected async setFlag(project: Project, flag: 'verified' | 'hidden'): Promise<void> {
+    const section = `project-${project.kind}-${project.id}`;
+    if (!(await this.sameOnChain(project, section))) return;
     const func = flag === 'verified' ? 'setVerified' : 'setHidden';
     const value = !project[flag];
     const args = new Args().addU8(BigInt(project.kind)).addU64(project.id).addBool(value);
-    const ok = await this.call(`project-${project.kind}-${project.id}`, func, args, ADMIN_COINS);
+    const ok = await this.call(section, func, args, ADMIN_COINS);
     if (ok) this.store.upsert(await this.launchpad.project(project.kind, project.id));
+  }
+
+  /**
+   * Reads the project's record again from the chain right before an admin action and compares
+   * it with the one on screen (address, symbol, flags), so the action never rests on a stale
+   * list. When they differ the chain's record replaces it and nothing is sent.
+   */
+  private async sameOnChain(project: Project, section: string): Promise<boolean> {
+    if (this.busy()) return false;
+    // Not `section` itself: that one says "Confirm in your wallet…".
+    this.busy.set(`${section}:check`);
+    this.error.set(null);
+    this.done.set(null);
+    try {
+      const fresh = await this.launchpad.project(project.kind, project.id);
+      if (sameProject(project, fresh)) return true;
+      this.store.upsert(fresh);
+      this.removing.set(null);
+      this.error.set({
+        section,
+        message: 'This project changed on the chain: here it is now. Check it again.',
+      });
+    } catch (err) {
+      this.error.set({ section, message: toUserMessage(err) });
+    } finally {
+      this.busy.set(null);
+    }
+    return false;
   }
 
   protected askRemove(project: Project): void {
@@ -373,13 +405,10 @@ export class AdminPage {
   /** Takes the project out of the registry for good (its contract stays on-chain). */
   protected async remove(project: Project): Promise<void> {
     if (this.removeTyped().trim() !== project.symbol) return;
+    const section = `project-${project.kind}-${project.id}`;
+    if (!(await this.sameOnChain(project, section))) return;
     const args = new Args().addU8(BigInt(project.kind)).addU64(project.id);
-    const ok = await this.call(
-      `project-${project.kind}-${project.id}`,
-      'removeProject',
-      args,
-      ADMIN_COINS,
-    );
+    const ok = await this.call(section, 'removeProject', args, ADMIN_COINS);
     if (ok) {
       this.store.remove(project.kind, project.id);
       this.removing.set(null);

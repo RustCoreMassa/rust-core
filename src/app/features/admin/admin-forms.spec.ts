@@ -5,6 +5,7 @@ import {
   holderDiscountFromForm,
   isWasm,
   percentToBps,
+  sameProject,
   templateCoins,
 } from './admin-forms';
 
@@ -76,5 +77,20 @@ describe('admin forms', () => {
     expect(isWasm(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 9]))).toBe(true);
     expect(isWasm(new TextEncoder().encode('{"not":"wasm"}'))).toBe(false);
     expect(templateCoins(38_523)).toBe(3_872_300_000n + 50_000_000n);
+  });
+});
+
+describe('sameProject', () => {
+  const shown = { address: 'AS1a', symbol: 'ABC', verified: false, hidden: true };
+
+  it('accepts the record on screen', () => {
+    expect(sameProject(shown, { ...shown })).toBe(true);
+  });
+
+  it('refuses another contract, symbol or flag (audit UI-3: a list the chain no longer matches)', () => {
+    expect(sameProject(shown, { ...shown, address: 'AS1b' })).toBe(false);
+    expect(sameProject(shown, { ...shown, symbol: 'ABD' })).toBe(false);
+    expect(sameProject(shown, { ...shown, verified: true })).toBe(false);
+    expect(sameProject(shown, { ...shown, hidden: false })).toBe(false);
   });
 });

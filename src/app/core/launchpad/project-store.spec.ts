@@ -17,13 +17,16 @@ function project(id: number): Project {
 function setup() {
   const calls: {
     onPage?: (projects: readonly Project[]) => void;
+    chainOnly: boolean;
     resolve: (read: ProjectsRead) => void;
     reject: (err: unknown) => void;
   }[] = [];
   const registry = {
     all: vi.fn(
-      (_kind: ProjectKind, onPage?: (projects: readonly Project[]) => void) =>
-        new Promise<ProjectsRead>((resolve, reject) => calls.push({ onPage, resolve, reject })),
+      (_kind: ProjectKind, onPage?: (projects: readonly Project[]) => void, chainOnly = false) =>
+        new Promise<ProjectsRead>((resolve, reject) =>
+          calls.push({ onPage, chainOnly, resolve, reject }),
+        ),
     ),
   };
   TestBed.configureTestingModule({
@@ -86,6 +89,59 @@ describe('ProjectStore', () => {
     calls[1].resolve({ projects: [project(2), project(1)], source: CHAIN });
     await reload;
     expect(store.list(KIND_COLLECTION)().source).toEqual(CHAIN);
+  });
+
+  describe('chain only (/admin, audit UI-3)', () => {
+    it('drops a list the API gave, at once, and reads the chain’s without the API', async () => {
+      const { store, calls } = setup();
+      const fromApi = store.load(KIND_COLLECTION);
+      calls[0].resolve({ projects: [project(9)], source: API });
+      await fromApi;
+      const chain = store.load(KIND_COLLECTION, false, true);
+      expect(ids(store)).toEqual([]);
+      expect(calls[1].chainOnly).toBe(true);
+      calls[1].resolve({ projects: [project(2), project(1)], source: CHAIN });
+      await chain;
+      expect(ids(store)).toEqual([2n, 1n]);
+      expect(store.list(KIND_COLLECTION)().source).toEqual(CHAIN);
+    });
+
+    it('keeps a list the chain gave', async () => {
+      const { store, registry, calls } = setup();
+      const load = store.load(KIND_COLLECTION);
+      expect(calls[0].chainOnly).toBe(false);
+      calls[0].resolve({ projects: [project(1)], source: CHAIN });
+      await load;
+      await store.load(KIND_COLLECTION, false, true);
+      expect(registry.all).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for a running load, then reads the chain if the API answered it', async () => {
+      const { store, calls } = setup();
+      void store.load(KIND_COLLECTION);
+      const chain = store.load(KIND_COLLECTION, false, true);
+      calls[0].resolve({ projects: [project(9)], source: API });
+      await vi.waitFor(() => expect(calls.length).toBe(2));
+      expect(calls[1].chainOnly).toBe(true);
+      expect(ids(store)).toEqual([]);
+      calls[1].resolve({ projects: [project(1)], source: CHAIN });
+      await chain;
+      expect(store.list(KIND_COLLECTION)().source).toEqual(CHAIN);
+    });
+
+    it('reads the chain again after it failed', async () => {
+      const { store, calls } = setup();
+      const first = store.load(KIND_COLLECTION, false, true);
+      calls[0].reject(new TypeError('Failed to fetch'));
+      await first;
+      expect(store.list(KIND_COLLECTION)()).toMatchObject({ projects: [], source: null });
+      expect(store.list(KIND_COLLECTION)().error).toBeTruthy();
+      const again = store.load(KIND_COLLECTION, false, true);
+      expect(calls[1].chainOnly).toBe(true);
+      calls[1].resolve({ projects: [project(1)], source: CHAIN });
+      await again;
+      expect(store.list(KIND_COLLECTION)()).toMatchObject({ error: null, source: CHAIN });
+    });
   });
 
   it('turns a failure into the list’s error', async () => {

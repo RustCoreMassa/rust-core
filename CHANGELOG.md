@@ -17,7 +17,7 @@ takes the next launches). New token template **RC-Token v2** (audit 2026-11-05 #
 uploads it on each Launchpad (Admin → Templates), and until then the app keeps token launches
 waiting there. The RustCore API 1.3.0 serves what the app falls back on, for both Fair Launch
 contracts. Fixes from the 2026-11-05 audit: findings #3, #6, #10, #12 and #13; from the
-2026-12-12 audit: FL-1 and FL-2 for new launches, UI-1 and UI-2.
+2026-12-12 audit: FL-1 and FL-2 for new launches, UI-1, UI-2 and UI-3.
 
 ### Added
 
@@ -124,6 +124,10 @@ contracts. Fixes from the 2026-11-05 audit: findings #3, #6, #10, #12 and #13; f
   of a few nanoMAS at any price, so a token sent to many wallets could otherwise show a large,
   made-up value. A capped value shows as "≤ $…", with "capped by its pool" (or curve) beside it
   (audit 2026-12-12 UI-1).
+- /admin reads the project lists only from the chain, never from the RustCore API (a list the API
+  served on another page is read again), and reads a project's record again right before Verify,
+  Hide or Remove: if it no longer matches the one on screen (contract, symbol, flags), nothing is
+  sent and the chain's record takes its place (audit 2026-12-12 UI-3).
 
 ## [1.10.2] — 2026-11-27
 

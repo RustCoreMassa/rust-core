@@ -29,7 +29,8 @@ const EMPTY: ProjectList = {
 /**
  * Every project of a kind on the selected network, read page by page (newest first) and kept
  * in memory; filters and search run in the browser over this list. Read from the chain, or
- * from the RustCore API when the chain fails (Registry.all). Changing network starts over.
+ * from the RustCore API when the chain fails (Registry.all; never for /admin). Changing network
+ * starts over.
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectStore {
@@ -56,29 +57,41 @@ export class ProjectStore {
 
   /**
    * Loads the list if it isn't loaded (pass `force` to reload). While a load is running, waits
-   * for it instead of starting another, so the list is whole when this returns. Errors end up
-   * in the list's `error`, never thrown.
+   * for it instead of starting another, so the list is whole when this returns. `chainOnly`
+   * (/admin) wants the chain's list: one that didn't come from the chain is dropped and read
+   * again from the chain, never from the RustCore API. Errors end up in the list's `error`,
+   * never thrown.
    */
-  load(kind: ProjectKind, force = false): Promise<void> {
+  load(kind: ProjectKind, force = false, chainOnly = false): Promise<void> {
     const list = this.lists[kind];
-    if (list().loading) return this.running[kind] ?? Promise.resolve();
-    if (list().loaded && !force) return Promise.resolve();
-    const run = this.fetch(kind).finally(() => {
+    if (list().loading) {
+      const running = this.running[kind] ?? Promise.resolve();
+      return chainOnly ? running.then(() => this.load(kind, false, true)) : running;
+    }
+    const notFromChain = chainOnly && list().loaded && list().source?.kind !== 'chain';
+    if (list().loaded && !force && !notFromChain) return Promise.resolve();
+    // The API's records never stay on screen while the chain's are read.
+    if (notFromChain) list.set(EMPTY);
+    const run = this.fetch(kind, chainOnly).finally(() => {
       if (this.running[kind] === run) this.running[kind] = null;
     });
     this.running[kind] = run;
     return run;
   }
 
-  private async fetch(kind: ProjectKind): Promise<void> {
+  private async fetch(kind: ProjectKind, chainOnly: boolean): Promise<void> {
     const list = this.lists[kind];
     const generation = this.generation;
     list.update((l) => ({ ...l, loading: true, error: null, source: null }));
     try {
-      const { projects, source } = await this.registry.all(kind, (sofar) => {
-        if (generation !== this.generation) return;
-        list.set({ projects: sofar, loaded: true, loading: true, error: null, source: null });
-      });
+      const { projects, source } = await this.registry.all(
+        kind,
+        (sofar) => {
+          if (generation !== this.generation) return;
+          list.set({ projects: sofar, loaded: true, loading: true, error: null, source: null });
+        },
+        chainOnly,
+      );
       if (generation !== this.generation) return;
       list.set({ projects, loaded: true, loading: false, error: null, source });
     } catch (err) {
